@@ -1,0 +1,19 @@
+# Only source and documentation belong in a public checkout.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/WORKFLOW.md
+!/LICENSE
+!/Whisper-Monitor.cmd
+!/whisper-monitor.ps1
+!/whisper-library.ps1
+!/run-whisper.ps1
+!/Test-FilmSubtitles.ps1
+!/Setup.ps1
+!/subtitle-queue.mjs
+!/tests/
+!/tests/*.test.mjs
+!/.github/
+!/.github/workflows/
+!/.github/workflows/check.yml
