@@ -1,69 +1,117 @@
 # Jellyfin Forced Subtitles
 
-**Deutsche Untertitel für die kurzen Szenen, in denen eine synchronisierte Tonspur die Sprache wechselt.**
+**Deutsche Untertitel für fremdsprachige Dialoge in deutsch synchronisierten Filmen.**
 
-Ein Film läuft auf Deutsch. Zwei Figuren wechseln für 20 Sekunden ins Französische. Mit diesem Windows-Werkzeug kannst du genau für diesen Dialog deutsche Untertitel vorbereiten und als `Film.de.forced.srt` neben dem Video speichern.
+Ein Film läuft auf Deutsch. Für ein kurzes Gespräch wechseln zwei Figuren ins Französische. Jellyfin Forced Subtitles sucht solche Stellen, übersetzt den Dialog lokal und zeigt dir Original, Zeitmarken und deutschen Entwurf zum Vergleich. Nach deiner Freigabe steht neben `Film.mkv` die Datei `Film.de.forced.srt`. Das Video bleibt unverändert.
 
-[Einrichtung](#einrichtung) · [Erster Film](#erster-film) · [Ablauf und Bedienung](WORKFLOW.md) · [Fehlersuche](#fehlersuche)
+**[Windows-Projekt als ZIP herunterladen](https://github.com/crycodebaby/jellyfin-forced-subtitles/archive/refs/heads/main.zip)** · [Einrichtung](#einrichtung) · [Erster Film](#erster-film) · [Bedienung](WORKFLOW.md) · [Neu in der Beta](CHANGELOG.md) · [Fehlersuche](#fehlersuche)
 
 > **Beta · Windows x64 · Vulkan · Deutsche Oberfläche**
-> Standalone desktop companion for Jellyfin. Transcribe movie audio with whisper.cpp, translate selected lines into German with local Ollama and review the result before publishing. No Jellyfin plugin or API key required.
+> Die Anwendung läuft eigenständig auf deinem PC. Du brauchst weder ein Jellyfin-Plugin noch einen API-Schlüssel. Die ZIP enthält den Quellcode. Die Modelle werden bei der Einrichtung separat geladen.
+
+![Der Windows-Monitor zeigt Filmstatus, Originaldialog, deutschen Entwurf und offene Prüfungen](docs/monitor.png)
+
+*Beispiel mit fiktiven Filmen. Oben siehst du den Fortschritt, unten die Stellen des ausgewählten Films. „3 / 3 erledigt“ bedeutet, dass die Analyse beendet ist. Drei Zeilen warten hier noch auf deine Entscheidung.*
 
 ## Vom Dialog zur Untertitelspur
 
+Die **Automatik** durchsucht einen lokalen Filmordner mit Unterordnern. Über die **Jellyfin-Auswahl** kannst du einzelne Titel vorbereiten. Für einen kurzen Probelauf gibt es **Ausschnitt testen**. Dieser Modus testet die Transkription ohne Übersetzung.
+
 | Schritt | Was passiert |
 | --- | --- |
-| Finden | Der Monitor liest lokale Filmordner und bevorzugt die deutsche Haupttonspur. |
+| Finden | Wähle einen lokalen Ordner oder einzelne Jellyfin-Filme. Die Analyse bevorzugt die deutsche Haupttonspur. |
 | Transkribieren | Whisper verarbeitet überlappende Abschnitte. Fertige Abschnitte bleiben beim Anhalten erhalten. |
-| Übersetzen | Ollama bewertet die erkannten Zeilen und schlägt deutsche Texte vor. Unklare Stellen landen auf der Prüfliste. |
+| Übersetzen | Ein lokales Sprachmodell erstellt deutsche Vorschläge. Dasselbe Modell prüft sie in einer zweiten Anfrage. Unsichere Zeilen bleiben in der Prüfliste sichtbar. |
 | Prüfen | Vergleiche Wortlaut und Übersetzung, höre die Szene gegen und bearbeite den SRT-Entwurf. |
-| Freigeben | Erst nach Bestätigung prüft das Programm Zeitmarken und Lesbarkeit und schreibt die separate SRT-Datei. |
+| Freigeben | Erst nach der Einzelprüfung und deiner abschließenden Bestätigung prüft das Programm die SRT mit FFmpeg und schreibt sie neben den Film. |
 
 Sprachwechsel innerhalb eines Satzes, Musik und leise Stimmen können zu Lücken oder erfundenen Zeilen führen. Eingeblendete Schilder ohne Ton erkennt das Werkzeug nicht. Prüfe deshalb auch Szenen, für die kein Vorschlag vorliegt.
 
 ## Einrichtung
 
-1. Installiere [PowerShell 7.2 oder neuer](https://github.com/PowerShell/PowerShell/releases), [Node.js 24](https://nodejs.org/), [Ollama für Windows](https://ollama.com/download/windows) und [Jellyfin Server](https://jellyfin.org/downloads/server/). Die Warteschlange benötigt eine Vulkan-fähige GPU mit passendem Treiber.
-2. [Quellcode herunterladen](https://github.com/crycodebaby/jellyfin-forced-subtitles/archive/refs/heads/main.zip) und in einen beschreibbaren Ordner entpacken. Öffne dort PowerShell 7. Alternativ kannst du das Repository klonen.
-3. Lade die lokalen Komponenten. Das Sprachmodell benötigt mehrere GB Speicherplatz.
+### Voraussetzungen
+
+| Komponente | Was du brauchst |
+| --- | --- |
+| PC | Windows x64, Vulkan-fähige GPU mit aktuellem Treiber und Platz für Modelle und Arbeitsdateien. Allein das vorgeschlagene Übersetzungsmodell benötigt rund 10 GB auf dem Datenträger. |
+| Laufzeit | [PowerShell 7.2 oder neuer](https://github.com/PowerShell/PowerShell/releases) und [Node.js 24 mit npm](https://nodejs.org/). Öffne nach der Installation ein neues Terminal. |
+| Filmton | `ffmpeg.exe` und `ffprobe.exe`, etwa aus [Jellyfin Server](https://jellyfin.org/downloads/server/). Bei einem anderen Speicherort setze `JFS_FFMPEG_DIR` wie in der [Fehlersuche](#fehlersuche) beschrieben. |
+| Übersetzung | [Ollama für Windows](https://ollama.com/download/windows) oder ein [lokaler llama.cpp-Server](#alternative-für-einen-vorhandenen-llamacpp-server). |
+
+### Schnellstart mit Ollama
+
+Entpacke die ZIP vollständig in einen beschreibbaren Ordner. Öffne **PowerShell 7** in dem Ordner, der `Setup.ps1` enthält. Starte Ollama und führe diese Befehle nacheinander aus.
 
 ```powershell
 ./Setup.ps1
 ollama pull qwen3.5:9b-q8_0
+node doctor.mjs
+./Whisper-Monitor.cmd
 ```
 
-Das Skript prüft neue Downloads per SHA-256, entpackt [whisper.cpp mit Vulkan](https://github.com/SubtitleEdit/support-files/releases/tag/whispercpp-197) und installiert [Large V3 Turbo Q5_0](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin) sowie die [JFK-Sprachprobe](https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav) im Projektordner. Bereits vorhandene Programmordner bleiben erhalten. Für eine Offline-Installation übergib `./Setup.ps1 -OfflineFolder .\downloads` mit der x64-Vulkan-ZIP als `whisper-vulkan-x64.zip`, `ggml-large-v3-turbo-q5_0.bin` und `jfk.wav`. Ollama und sein Modell werden separat benötigt.
+Danach genügt ein Doppelklick auf **Whisper-Monitor.cmd**. Für Musik und Gesang empfehlen wir zusätzlich die [lokale Audioanalyse](docs/MUSIC.md). Richte sie vor der ersten größeren Warteschlange ein. Ohne das Zusatzmodul werden Musikhinweise nur im erkannten Text gesucht.
+
+```powershell
+npm.cmd ci --prefix tools/music --ignore-scripts --no-audit --no-fund
+node tools/music/install.mjs
+node tools/music/install.mjs --verify
+```
+
+### Was das Setup lädt
+
+Das Skript prüft neue Downloads per SHA-256, entpackt [whisper.cpp mit Vulkan](https://github.com/SubtitleEdit/support-files/releases/tag/whispercpp-197) und installiert [Large V3 Turbo Q5_0](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin) sowie die [JFK-Sprachprobe](https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav) im Projektordner. Bereits vorhandene Programmordner bleiben erhalten.
+
+Für eine Offline-Installation übergib `./Setup.ps1 -OfflineFolder .\downloads` mit der x64-Vulkan-ZIP als `whisper-vulkan-x64.zip`, `ggml-large-v3-turbo-q5_0.bin` und `jfk.wav`. Der gewählte lokale Übersetzungsdienst und sein Modell müssen separat bereitstehen.
 
 ### Kurzer Funktionstest
 
 ```powershell
+./Setup.ps1 -VerifyOnly
+node doctor.mjs
+ollama list
 ./run-whisper.ps1 -InputFile ./samples/jfk.wav -Language en -DurationSeconds 11
-node subtitle-queue.mjs drives
 ```
 
-Der erste Aufruf erzeugt unter `runs/` eine englische `raw.srt` mit der Sprachprobe. Der zweite zeigt die erkannten Filmordner. Beide Schritte funktionieren ohne Filmverarbeitung.
+`-VerifyOnly` vergleicht Whisper, Sprachprobe und Modell mit den erwarteten SHA-256-Prüfsummen, ohne Dateien herunterzuladen. Die Startprüfung kontrolliert die lokalen Werkzeuge. Prüfe in der Modellliste, ob `qwen3.5:9b-q8_0` verfügbar ist. Der letzte Aufruf erzeugt unter `runs/` eine englische `raw.srt`. Er testet die Spracherkennung ohne Übersetzung.
+
+### Alternative für einen vorhandenen llama.cpp-Server
+
+Wenn du bereits einen lokalen llama.cpp-Server mit strukturierter JSON-Ausgabe betreibst, kannst du ihn anstelle von Ollama nutzen. Starte den Server selbst und übernimm den exakten Modellnamen aus der Abfrage. Ersetze den Beispielport durch deinen tatsächlich verwendeten Port. Die Einstellungen gelten für das aktuelle PowerShell-Fenster und die daraus gestarteten Prozesse.
+
+```powershell
+$env:JFS_LLAMA_PORT = '8080'
+(Invoke-RestMethod "http://127.0.0.1:$env:JFS_LLAMA_PORT/v1/models").data.id
+$env:JFS_TRANSLATION_MODEL = '<exakte Modell-ID aus der Liste>'
+./Whisper-Monitor.cmd
+```
+
+In diesem Modus entfallen Ollama-Installation, `ollama pull` und `ollama list`. Whisper bleibt für die Spracherkennung zuständig. Für einen Vergleich verschiedener Übersetzungsmodelle nutze getrennte Arbeitskopien mit eigenen Ergebnisordnern.
 
 ## Erster Film
 
-1. Starte **Whisper-Monitor.cmd**. Wähle ein Laufwerk und zuerst **Einzelne Filme auswählen**. Ohne Auswahl kann das gesamte Laufwerk innerhalb der erkannten Bibliotheken verarbeitet werden.
-2. Starte die Vorbereitung. **Anhalten** sichert den Fortschritt. Ein laufender Übersetzungsblock kann noch Zeit benötigen.
-3. Öffne einen Entwurf. Prüfe Namen, Sprache und Zeitmarken. Verwende pro Eintrag höchstens zwei Textzeilen.
+1. Öffne **Whisper-Monitor.cmd** und wähle in der **Automatik** mit **Ordner wählen…** einen kleinen Filmordner. **Nur Filme zählen** zeigt, welche Filme einschließlich Unterordnern erfasst werden.
+2. Prüfe den Umfang und klicke **Automatik starten**. Für einzelne Titel aus einer großen Bibliothek nutze stattdessen die [Jellyfin-Auswahl](WORKFLOW.md#einzelne-titel-aus-jellyfin).
+3. Öffne **Nächsten Entwurf prüfen** und filtere nach **Noch zu prüfen**. Vergleiche Namen, Aussage und Zeitmarken mit der Szene. Bearbeite den Entwurf bei Bedarf und bestätige jede relevante Stelle mit **Strg+Enter**. Auch bewusst ausgelassene Zeilen müssen geprüft werden. Änderungen an Text oder Zeit öffnen die betroffene Prüfung erneut.
 4. Bestätige **Für Jellyfin freigeben**. Aus `Film.mkv` und der geprüften Fassung entsteht das Dateipaar `Film.mkv` und `Film.de.forced.srt`. Die Videodatei bleibt unverändert.
 5. Aktualisiere die Filmbibliothek in Jellyfin und prüfe die Spur im Player. Automatische Auswahl hängt von Client und Benutzerprofil ab.
 
-Eine vorhandene gleichnamige SRT wird bei der üblichen Laufwerksanalyse übersprungen. Andere Dateinamen und eingebettete Spuren werden dabei nicht als gleichwertig erkannt. Zwei Videos mit gleichem Basisnamen im selben Ordner teilen sich einen SRT-Zielpfad.
+Die Automatik überspringt vorhandene, nicht leere `*.de.forced.srt` zum selben Film. Andere Dateinamen und eingebettete Spuren werden dabei nicht als gleichwertig erkannt. Leere Dateien und zwei Filme mit demselben Zieldateinamen erfordern eine Prüfung.
+
+## Aktualisieren
+
+Halte einen laufenden Auftrag an und warte auf die Bestätigung. Entpacke die neue Version in einen eigenen Ordner. Bewahre die alte Version samt `runs/` und eigenen Bearbeitungen auf. Eine neue Projektkopie hat ihren eigenen Arbeitsstand. Ältere Prüfentscheidungen werden nicht automatisch übernommen. Teste zuerst einen Film.
 
 ## Fehlersuche
 
 | Symptom | Abhilfe |
 | --- | --- |
-| Kein Laufwerk | Setze `JFS_MOVIES` auf einen lokalen Filmordner mit Laufwerksbuchstaben. Die automatische Suche liest Jellyfins `movies.collection` und `.mblink` unter `%ProgramData%\Jellyfin\Server\root\default`. |
-| FFmpeg fehlt | Setze `JFS_FFMPEG_DIR` auf den Ordner mit `ffmpeg.exe` und `ffprobe.exe`. Standard ist `%ProgramFiles%\Jellyfin\Server`. |
-| Modell fehlt | Vergleiche `ollama list` mit dem Modellnamen. Verwende für `JFS_TRANSLATION_MODEL` nur ein lokal installiertes Modell mit strukturierter JSON-Ausgabe. |
+| Kein Jellyfin-Laufwerk | Wähle den Ordner direkt in der Automatik. Für die Jellyfin-Auswahl kannst du alternativ `JFS_MOVIES` setzen. Ohne diese Variable liest die Auswahl `movies.collection` und `.mblink` unter `%ProgramData%\Jellyfin\Server\root\default`. |
+| FFmpeg fehlt | Standard ist `%ProgramFiles%\Jellyfin\Server`. Bei einem anderen Speicherort setze zum Beispiel `$env:JFS_FFMPEG_DIR = 'C:\FFmpeg\bin'` und starte `./Whisper-Monitor.cmd` im selben Fenster. Der Ordner muss `ffmpeg.exe` und `ffprobe.exe` enthalten. |
+| Modell fehlt | Prüfe bei Ollama die Ausgabe von `ollama list`, bei llama.cpp die Modell-ID aus `/v1/models`. Verwende für `JFS_TRANSLATION_MODEL` nur ein lokal installiertes Modell mit strukturierter JSON-Ausgabe. |
 | Vulkan fehlt | Prüfe Grafiktreiber und `ggml-vulkan.dll`. Für die einzelne Sprachprobe ist `-Cpu` möglich. |
 | Prüfsumme falsch | Verwirf den abweichenden Download und prüfe die Quelle. Das Setup akzeptiert nur die festgelegten Versionen. |
 
-Beispiel für einen einzelnen Filmordner. Starte den Monitor im selben Terminal, damit er die Einstellung übernimmt.
+Beispiel für die Jellyfin-Auswahl mit einem einzelnen Filmordner. Starte den Monitor im selben Terminal, damit er die Einstellung übernimmt.
 
 ```powershell
 $env:JFS_MOVIES = 'D:\Filme'
@@ -72,10 +120,18 @@ $env:JFS_MOVIES = 'D:\Filme'
 
 ## Lokale Daten
 
-Audioabschnitte, Filmpfade, Protokolle, Entwürfe und Prüfstände unter `runs/` können private Inhalte enthalten. Bewahre diesen Ordner lokal auf. Löschen entfernt auch den gespeicherten Fortschritt. Die Anwendung spricht Ollama unter `127.0.0.1:11434` an. Nutze ein lokales Modell und keinen Cloud-Dienst. Für die Einrichtung ist Internet erforderlich, sofern die Pakete noch fehlen.
+Audioabschnitte, Filmpfade, Protokolle, Entwürfe und Prüfstände unter `runs/` können private Inhalte enthalten. Bewahre diesen Ordner lokal auf. Löschen entfernt auch den gespeicherten Fortschritt. Die Anwendung spricht standardmäßig Ollama unter `127.0.0.1:11434` an, alternativ llama.cpp unter dem eingestellten lokalen Port. Nutze für private Inhalte ausschließlich ein lokal ausgeführtes Modell. Für die Einrichtung ist Internet erforderlich, sofern die Pakete noch fehlen.
+
+## Testergebnisse und Mitarbeit
+
+Die [Tests mit Filmton](docs/SCENE-RESULTS.md#bedeutungsprüfung-und-sprachwahl-am-21-dezember-2026) dokumentieren auch verbleibende Bedeutungsfehler und Lesewarnungen. Es gibt noch keinen vollständigen Abnahmetest für eine Bibliothek mit über 1.000 echten Filmen.
+
+Für einen [Fehlerbericht](https://github.com/crycodebaby/jellyfin-forced-subtitles/issues) helfen Windows-Version, GPU, der letzte erfolgreiche Schritt und eine anonymisierte Fehlermeldung. Beschreibe, was du erwartet hast und was passiert ist. Entferne Filmtitel, private Pfade und komplette Transkripte.
 
 ## Entwicklung
 
-`node --test tests/queue.test.mjs` prüft mit synthetischen Dateien die Ordnersuche, den Monitor, das Anhalten und die Freigabe. Der positive FFmpeg-Test entfällt, wenn FFmpeg fehlt. Tests benötigen weder echte Filme noch Modell-Downloads. Bitte veröffentliche keine unbearbeiteten Protokolle oder Bildschirmfotos deiner Bibliothek.
+Die Projektkopie verarbeitet standardmäßig bis zu 16 Audioabschnitte je Whisper-Aufruf. In zwei [Vergleichen mit echtem Filmton](docs/SCENE-RESULTS.md#englische-tonspur-und-wahl-der-gruppengröße) blieb die Ausgabe bei kürzerer Laufzeit gleich. Wenn du auf deinem Rechner kleinere Gruppen ausprobieren möchtest, setze vor dem Start im selben PowerShell-Fenster beispielsweise `$env:JFS_BATCH_SIZE = '8'`. Deine Filmauswahl bleibt dabei erhalten.
+
+`node --test "tests/*.test.mjs"` startet die lokale Testsuite. Der [Testplan](docs/TESTING.md) trennt synthetische Fälle, Vulkan-Integration und [echte Filmübersetzung mit Referenzfenstern](docs/TESTING.md#referenzfenster-auswerten). Der [Einstieg für Agenten](AGENTS.md) führt zu [Architektur](docs/ARCHITECTURE.md) und [Übergabe](docs/HANDOFF.md). Bitte veröffentliche keine unbearbeiteten Protokolle oder Bildschirmfotos deiner Bibliothek.
 
 Das Projekt entstand für die [Smairys Mediathek für Samsung Tizen](https://github.com/crycodebaby/jellyfin-client-tizen-legacy) und läuft eigenständig. Unabhängiges Community-Projekt. Der Quellcode steht unter der [MIT-Lizenz](LICENSE). Externe Programme und Modelle unterliegen ihren eigenen Lizenzen.

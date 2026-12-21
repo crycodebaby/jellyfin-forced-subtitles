@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "onnxruntime-node": "1.22.0"
+  },
+  "name": "jfs-audio",
+  "private": true
+}

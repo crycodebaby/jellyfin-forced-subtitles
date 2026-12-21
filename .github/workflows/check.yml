@@ -21,6 +21,23 @@ jobs:
             $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
             if ($errors) { throw ($errors -join [Environment]::NewLine) }
           }
-          node --check subtitle-queue.mjs
+          Get-ChildItem *.mjs, tests/*.mjs, tools/*.mjs, tools/music/install.mjs | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE) { throw "Invalid JavaScript in $($_.Name)" }
+          }
+      - name: Provide checksum-pinned Jellyfin FFmpeg for subtitle tests
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'jellyfin-ffmpeg.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'jellyfin-ffmpeg'
+          $url = 'https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_win64-clang-gpl.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 3
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'B65DD5011A80B5ABEC08BD559489CF188217238C8E38B5BF553504C974F5694D') {
+            throw 'Unexpected Jellyfin FFmpeg archive'
+          }
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dir)
+          $ffmpeg = @(Get-ChildItem -LiteralPath $dir -Filter 'ffmpeg.exe' -File -Recurse)
+          if ($ffmpeg.Count -ne 1) { throw 'Expected a single ffmpeg.exe' }
+          "JFS_FFMPEG_DIR=$($ffmpeg[0].DirectoryName)" >> $env:GITHUB_ENV
       - name: Test with synthetic media
-        run: node --test tests/queue.test.mjs
+        run: node --test "tests/*.test.mjs"

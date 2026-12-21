@@ -1,0 +1,32 @@
+# Übergabe für den nächsten Arbeitsstand
+
+[Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
+
+## Arbeitsstand vom 21. Dezember 2026
+
+Diese Übersicht trennt lokal getestete Funktionen von offenen Abnahmekriterien. Arbeite bei eigenen Tests mit einer frischen Projektkopie und separaten Testmedien.
+
+| Priorität | Was vorhanden ist | Was noch zu belegen ist |
+| --- | --- | --- |
+| 1. Erkennung | [Musikprüfung und kurze Kontrollfenster](MUSIC.md), nach Gehör markierte Szenen mit unabhängiger Kritik der deutschen Vorschläge | Ungesehene, längere Mischszenen prüfen. Semantische Fehler bei Anreden, Namen, Idiomen und überlappender Rede bleiben offen. |
+| 2. Durchsatz | [Vergleich von acht und 16 Abschnitten](SCENE-RESULTS.md#englische-tonspur-und-wahl-der-gruppengröße) mit je 320 Sekunden deutschem und englischem Filmton. Neuer Standard sind 16 Abschnitte. | Zusätzliche Sprachkombinationen, Wiederholungen und längere Laufzeiten mit unveränderter Ergebnisqualität prüfen |
+| 3. Langlauf | 1.001 synthetische Filmdateien in 126 Gruppen mit simuliertem Analyseprozess genau einmal übergeben | Vollständiger isolierter Langlauf über mehr als 1.000 Filme, offene Fälle und Verluste nach Abbruch dokumentieren |
+| 4. Bedienung und Auslieferung | Automatik, Jellyfin-Auswahl, manuelle Freigabe, lokale Verifikation der Whisper-Dateien | Bedienweg ab frischer Installation bis zur Anzeige der freigegebenen Spur im Zielplayer |
+
+## Lokal geprüfte Teilziele
+
+[Aktueller Gegencheck](SCENE-RESULTS.md#bedeutungsprüfung-und-sprachwahl-am-21-dezember-2026) mit Workflow 22, zehn Ausschnitten und 40 Hörmarken. Sowohl die strenge Szenenprüfung als auch der separate Modelltest mit vertauschter Reihenfolge melden offene Fälle. Bei der Freigabe müssen Originalzeilen und endgültige SRT-Blöcke den redaktionellen Prüfvermerk erfüllen. Siehe [Bedienung](../WORKFLOW.md).
+
+[Musik und Dialog](SCENE-RESULTS.md#musik-und-dialog-am-21-dezember-2026) dokumentiert den fehlgeschlagenen strengen Test, die Nachprüfung der Anrede und die offenen Übersetzungsfehler.
+
+Der letzte vollständige Windows-Lauf mit `node --test "tests/*.test.mjs"` ergab **95 bestandene Tests, 0 Fehler und 0 übersprungene Tests**. Die genannten Testdateien sind Teil dieser Suite. Die Messungen mit echtem Filmton, der Pausentest mit lokaler Übersetzung und die JFK-Zeitmessungen liefen separat. Bereinigte Messdaten der ersten sieben Szenenberichte liegen lokal unter `runs/scene-metrics-20261221/<Lauf-ID>.json`. Für weitere Messungen den [Bewertungsplan](EVALUATION.md) nutzen.
+
+- `node --test tests/quality.test.mjs tests/benchmark.test.mjs tests/translation.test.mjs tests/scenes.test.mjs` enthält zusätzliche Regressionstests. Darunter sind 7.200 synthetische Rufe über zwei Stunden Filmzeit mit doppelten Randbeobachtungen. Diese Tests führen weder Whisper noch Ollama aus.
+- Die [reale Pause und Wiederaufnahme](SCENE-RESULTS.md#pause-bei-laufender-übersetzung) während der Übersetzung übernahm die vorhandene Whisper-Gruppe und ließ die Freigabe offen.
+- `node --test tests/monitor.test.mjs` bestand mit zwei Windows-Tests. Dazu gehörten 1.003 synthetische Filme in der Suche, die präzise Auswahl einer Zeile nach 24 Stunden, parallel geänderte Entwürfe und die Pause eines laufenden Testauftrags nach erneutem Öffnen.
+- `node --test tests/scenes.test.mjs` prüft Eingangsdaten, Fensterwertung und Isolation. Das [Beispielmanifest](TESTING.md#referenzfenster-auswerten) wurde separat gegen den Parser und zwei simulierte Ergebniszeilen geprüft.
+- Zwei vorhandene JFK-Messreihen ergaben für acht Abschnitte einen Median von 11,965 und für 16 Abschnitte 18,977 Audiosekunden je Sekunde Whisper-Laufzeit. Alle geprüften Abschriften entsprachen dem Referenztext. Diese nachträglich ausgewertete Messung umfasst allein Whisper. Die Szenenvergleiche messen zusätzlich die verstrichene Gesamtzeit einschließlich Übersetzung.
+
+## Bei der nächsten Übergabe aktualisieren
+
+Ersetze überholte Angaben in der Tabelle. Halte für jeden Nachweis den geprüften Stand, Befehl, Art der Eingabedaten, reale und simulierte Komponenten, Ergebnis und offene Einschränkungen fest. Verlinke auf den Test statt private Protokolle einzufügen. Führe für die nächste Änderung zuerst den kleinsten reproduzierbaren Fall aus.

@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -50,14 +51,26 @@ test('monitor initializes against the synthetic folder', () => {
 const srt = '1\n00:00:00,000 --> 00:00:01,000\nGuten Tag!\n';
 const target = join(movies, 'Demo.de.forced.srt');
 const ready = join(dir, 'Freigabe.de.forced.srt');
+function signReview(text) {
+    writeFileSync(ready, text);
+    writeFileSync(join(dir, 'Bearbeitet.de.forced.srt'), text);
+    const digest = name => createHash('sha256').update(readFileSync(join(dir, name))).digest('hex');
+    writeFileSync(join(dir, 'Redaktion.json'), JSON.stringify({
+        version: 1, reviewedIds: [1], filmSha256: digest('film.json'), reviewSha256: digest('review.json'),
+        finalBlockHashes: [digest('Freigabe.de.forced.srt')],
+        editedSha256: digest('Bearbeitet.de.forced.srt'), approvedSha256: digest('Freigabe.de.forced.srt'),
+    }));
+}
 test('publish requires review and refuses changed sidecars', () => {
     assert.match(cli(['publish',dir],false), /Analyse/);
     const {size,mtimeMs} = statSync(film);
     writeFileSync(join(dir,'film.json'), JSON.stringify({
         source: { path: film, size, mtimeMs, durationMs: 2000 }, originalSubtitleHash: null
     }));
-    writeFileSync(join(dir,'review.json'), '[]');
-    writeFileSync(ready, srt);
+    writeFileSync(join(dir,'review.json'), JSON.stringify([
+        { start: 0, end: 1000, original: 'Hello!', de: 'Guten Tag!', status: 'foreign' },
+    ]));
+    signReview(srt);
     writeFileSync(target, 'protected');
     assert.match(cli(['publish',dir],false), /--replace/);
     assert.match(cli(['publish',dir,'--replace'],false), /Analyse/);
@@ -66,7 +79,7 @@ test('publish requires review and refuses changed sidecars', () => {
 });
 
 test('out-of-range cues never reach the film directory', () => {
-    writeFileSync(ready, srt.replace('01,000','03,000'));
+    signReview(srt.replace('01,000','03,000'));
     assert.match(cli(['publish',dir],false), /Filmdauer/);
     assert.equal(existsSync(target), false);
 });
@@ -74,7 +87,7 @@ test('out-of-range cues never reach the film directory', () => {
 test('FFmpeg validates a real SRT and repeated approval is idempotent', {
     skip: !existsSync(join(env.JFS_FFMPEG_DIR || join(env.ProgramFiles,'Jellyfin','Server'),'ffmpeg.exe'))
 }, () => {
-    writeFileSync(ready,srt);
+    signReview(srt);
     cli(['publish',dir]);
     assert.match(cli(['publish',dir]), /bereits/);
     assert.equal(readFileSync(target,'utf8'), srt);
