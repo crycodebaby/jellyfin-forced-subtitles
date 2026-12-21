@@ -18,6 +18,12 @@ Die Automatik verwendet eine eigene Sperre. Die Warteschlange serialisiert Analy
 
 ### Status richtig auswerten
 
+Nach einem regulär angehaltenen oder abgeschlossenen Lauf zieht `node auto.mjs run "<Ordner>" --retry-failed-first` die offenen Fehler desselben Ordners vor. Der erneute Scan prüft alle Dateien und übernimmt intakte Ergebnisse. Anschließend läuft der übrige Auftrag weiter. Ohne Schalter bleiben frühere Fehler hinten. Eine laufende Instanz zuerst über ihre eigene Lauf-ID anhalten und den Abschluss abwarten.
+
+Für den letzten Abschnitt zählt das Ende der gewählten Tonspur relativ zum Containerstart. Bei fehlenden Zeitangaben gilt die Filmdauer. Ein vor dem Bild endender Ton erfordert keinen weiteren leeren Abschnitt. Leere Daten mitten im Film bleiben ein Fehler.
+
+Die Übersetzung und die Bedeutungsprüfung zerlegen fehlerhafte Modellantworten bis zur einzelnen Zeile. Technische Ausfälle werden weitergereicht. Bei Filmen über 20 Sekunden wird für verbleibende Vorschläge der Wortlaut in kurzen, separat decodierten Fenstern gegengeprüft. `speechConfirmed` kennzeichnet die Übereinstimmung mit diesem zweiten Whisper-Durchlauf. Beide Durchläufe können denselben Fehler machen. Musikübergänge, Wiederholungen und zweifelhafte Stellen bleiben zur Prüfung erhalten. Kurze Einblendungen erhalten möglichst eine Sekunde Lesezeit, ohne die nächste Einblendung oder das Filmende zu überschreiten. Die erkannten Sprachzeiten bleiben erhalten.
+
 - `runId` bezeichnet einen konkreten Lauf, `ownerPid` dessen Prozess. Die Automatik prüft die Lauf-ID beim Kontakt mit dem Besitzer über eine lokale Named Pipe. So kann eine veraltete ID einen späteren Lauf nicht anhalten.
 - `scannedFolders` und `scannedEntries` zählen die bisher besuchten Ordner und Einträge. Solange `scanComplete` falsch ist, kann sich die Filmzahl noch ändern.
 - `total` setzt sich aus `completed`, `skipped`, `failed` und `pending` zusammen. `reviewCount` ist in `completed` enthalten. Ein fertiger Entwurf wartet weiterhin auf die menschliche Freigabe. `issueCount` erfasst Suchprobleme separat.

@@ -331,7 +331,7 @@ async function batch(state, items) {
     }
 }
 
-async function run(input, preview) {
+async function run(input, preview, retryFirst = false) {
     const state = { root: localFolder(input), running: !preview, stopped: false, error: '', phase: preview ? 'Vorschau' : 'Suche',
         items: [], issueCount: 0, issues: [], startedUtc: new Date().toISOString(), scannedFolders: 0,
         scannedEntries: 0, scanComplete: false, ownerPid: process.pid, runId: randomUUID() };
@@ -348,6 +348,15 @@ async function run(input, preview) {
     const pause = () => requestStop(stop);
     try {
         if (alive(join(queue, 'queue.lock'))) throw new Error('Warteschlange bereits aktiv.');
+        const priority = new Map();
+        if (retryFirst) {
+            const previous = read(status);
+            if (previous.root !== state.root || previous.running) throw new Error('Wiederholung erfordert einen beendeten Lauf desselben Ordners.');
+            for (const item of previous.items) {
+                if (item.phase === 'Prüfung nötig') priority.set(item.path, previous.items.length + priority.size + 1);
+                else if (item.retryLast) priority.set(item.path, priority.size + 1);
+            }
+        }
         rmSync(stop, { force: true });
         save(lock, process.pid);
         process.on('SIGINT', pause);
@@ -356,7 +365,8 @@ async function run(input, preview) {
             persist(state);
             await scan(state, false);
             const pending = state.items.filter(i => i.phase === 'Wartet')
-                .sort((a,b) => Number(!!a.retryLast) - Number(!!b.retryLast));
+                .sort((a,b) => (priority.get(b.path) ?? 0) - (priority.get(a.path) ?? 0) ||
+                    Number(!!a.retryLast) - Number(!!b.retryLast));
             if (pending.length && !existsSync(stop)) {
                 state.phase = 'Vorbereitung';
                 persist(state);
@@ -398,8 +408,8 @@ async function run(input, preview) {
 
 try {
     const [mode, input, flag, ...rest] = process.argv.slice(2);
-    if (mode === 'run' && input && !rest.length && (flag === undefined || flag === '--dry-run')) {
-        await run(input, !!flag);
+    if (mode === 'run' && input && !rest.length && [undefined, '--dry-run', '--retry-failed-first'].includes(flag)) {
+        await run(input, flag === '--dry-run', flag === '--retry-failed-first');
     } else if (mode === 'stop' && !flag && !rest.length) {
         const state = existsSync(status) ? read(status) : null;
         if (input && input !== state?.runId) throw new Error('Der ausgewählte Lauf ist nicht mehr aktiv.');
@@ -414,7 +424,7 @@ try {
         }
         summary(state);
         send(state);
-    } else throw new Error('Aufruf: node auto.mjs run <Ordner> [--dry-run] | stop [runId] | status');
+    } else throw new Error('Aufruf: node auto.mjs run <Ordner> [--dry-run|--retry-failed-first] | stop [runId] | status');
 } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

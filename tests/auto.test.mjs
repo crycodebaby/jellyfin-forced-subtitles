@@ -350,6 +350,21 @@ function syntheticWorker(dir) {
         }`);
 }
 
+test('explicit retry prioritizes failed films only in the same stopped library', t => {
+    const {media,dir,auto,cli}=fixture(t);
+    syntheticWorker(dir);
+    const files=['A','B','C'].map(name=>join(media,name+'.mkv'));
+    for (const f of files) writeFileSync(f,'demo');
+    const previous={root:dir,running:false,items:[{path:files[2],phase:'Prüfung nötig'}]};
+    const save=()=>writeFileSync(join(auto,'status.json'),JSON.stringify(previous));
+    save();
+    assert.match(cli(['run',media,'--retry-failed-first'],false),/desselben Ordners/);
+    previous.root=media;
+    save();
+    cli(['run',media,'--retry-failed-first']);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir,'processed.txt'),'utf8')),[files[2],files[0],files[1]]);
+});
+
 test('a series of failures spanning two batches prevents further dispatch', t => {
     const { media, dir, cli, env } = fixture(t);
     syntheticWorker(dir);

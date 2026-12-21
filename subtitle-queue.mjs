@@ -201,7 +201,7 @@ function inspect(path, index, autoSelect) {
     const file = lstatSync(path);
     if (!file.isFile() || !videoExtensions.has(extname(path).toLowerCase())) throw new Error('Filmdatei erwartet.');
     const info = JSON.parse(command(ffprobe, ['-v', 'error', '-show_entries',
-        'format=duration:stream=index,codec_type:stream_tags=language,title:stream_disposition=default,comment,visual_impaired',
+        'format=duration,start_time:stream=index,codec_type,start_time,duration:stream_tags=language,title:stream_disposition=default,comment,visual_impaired',
         '-of', 'json', '-i', path]));
     const audio = info.streams.filter(stream => stream.codec_type === 'audio');
     const main = audio.filter(s => !s.disposition?.comment && !s.disposition?.visual_impaired &&
@@ -215,7 +215,16 @@ function inspect(path, index, autoSelect) {
     }
     const durationMs = Math.floor(Number(info.format.duration) * 1000);
     if (!Number.isSafeInteger(durationMs) || durationMs < 1000 || durationMs > 172800000) throw new Error('Ungültige Filmdauer.');
-    return { path, size: file.size, mtimeMs: file.mtimeMs, dev: file.dev, ino: file.ino, audioStreamIndex: chosen[0].index, durationMs };
+    const source = { path, size: file.size, mtimeMs: file.mtimeMs, dev: file.dev, ino: file.ino, audioStreamIndex: chosen[0].index, durationMs };
+    // Scheduling only. Preserve the source identity and all valid clip checkpoints.
+    return Object.defineProperty(source, 'audioEndMs', {value: audioEndMs(info.format, chosen[0], durationMs)});
+}
+
+export function audioEndMs(format, stream, durationMs) {
+    const duration = Number(stream.duration);
+    const offset = Number(stream.start_time) - Number(format.start_time);
+    const end = Math.ceil(1000 * (offset + duration));
+    return duration > 0 && Number.isSafeInteger(end) && end > 0 ? Math.min(durationMs, end) : durationMs;
 }
 
 function assertSource(source) {
@@ -626,6 +635,7 @@ async function requestTranslations(cues, signal) {
         'Ein erkannter Sprachcode ist ein Hinweis. Entscheide nach dem Wortlaut.',
         'Schreibe idiomatische deutsche Filmuntertitel. Übersetze auch Gruß- und Dankesformeln. Verwende geläufige deutsche Amtsbezeichnungen und Dienstgrade.',
         'Keine Erklärungen, keine Sprecherstriche. Eigennamen beibehalten. Bei bloßen Namen oder nicht verständlicher Sprache wähle unclear.',
+        'Keine Details ergänzen. Ein Auto bleibt ein Auto, kein bestimmter Fahrzeugtyp. Reine Geräuschangaben sind unclear.',
         'Auch ein einzelnes fremdsprachiges Wort kann wichtig sein. Nutze benachbarte Zeilen als Kontext, ohne Texte zwischen IDs zu verschieben.',
         'Beispiele für verschiedene Zeilen in derselben Szene:',
         'Nutze und für unbekannte Sprache und zxx für Geräusche. Keine ausgeschriebenen Sprachnamen oder leeren Sprachcodes.',
@@ -640,7 +650,7 @@ async function requestTranslations(cues, signal) {
     } };
     const result = await localApi('/api/chat', {
         model, stream: false, think: false, keep_alive: '30s', options: { temperature: 0 },
-        format: { type: 'object', required: ['rows'], properties: { rows: { type: 'array', items: rowSchema } } },
+        format: { type: 'object', required: ['rows'], properties: { rows: { type: 'array', minItems:cues.length, maxItems:cues.length, items: rowSchema } } },
         messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(
             cues.map(({ id, original, language }) => ({ id, original, language })),
         ) }],
@@ -731,7 +741,7 @@ async function requestAudit(cues, signal) {
     ].join(' ');
     const data = await localApi('/api/chat', {
         model, stream:false, think:false, keep_alive:'30s', options:{temperature:0},
-        format:{type:'object', required:['rows'], properties:{rows:{type:'array',items:item}}},
+        format:{type:'object', required:['rows'], properties:{rows:{type:'array',minItems:cues.length,maxItems:cues.length,items:item}}},
         messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(cues)}],
     }, signal);
     let rows;
@@ -753,6 +763,20 @@ export function applyAudit(cue, verdict) {
     }
 }
 
+async function recoverAudit(inputs, checkStop) {
+    checkStop();
+    try {
+        return await interruptibleRequest(signal => requestAudit(inputs, signal), checkStop);
+    } catch (error) {
+        if (!(error instanceof TranslationFormatError)) throw error;
+        checkStop();
+        if (inputs.length === 1) return [{id:inputs[0].id, verdict:'uncertain'}];
+        const mid = Math.floor(inputs.length / 2);
+        return [...await recoverAudit(inputs.slice(0,mid), checkStop),
+            ...await recoverAudit(inputs.slice(mid), checkStop)];
+    }
+}
+
 export async function auditTranslations(review, folder, checkStop) {
     const candidates = review.filter(c => c.status === 'foreign');
     for (let start = 0; start < candidates.length; start += 10) {
@@ -763,8 +787,8 @@ export async function auditTranslations(review, folder, checkStop) {
         const file = join(folder, 'audit-' + inputs[0].id + '.json');
         let results = loadCheckpoint(file, key);
         if (!results) {
-            results = await interruptibleRequest(signal => requestAudit(inputs, signal), checkStop);
-            saveCheckpoint(file, key, results);
+            results = await recoverAudit(inputs, checkStop);
+            if (!results.some(r => r.verdict === 'uncertain')) saveCheckpoint(file, key, results);
         }
         auditRows(inputs, results).forEach(({verdict}, i) => applyAudit(batch[i], verdict));
     }
@@ -787,12 +811,30 @@ export async function recoverTranslations(cues, checkStop) {
     }
 }
 
+export function markRepetitions(cues) {
+    const key = c => c.original.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    for (let i=0; i<cues.length;) {
+        const text = key(cues[i]);
+        let j=i+1;
+        while (j<cues.length && cues[j].start-cues[j-1].end <= 2000 && key(cues[j]) === text) j++;
+        if (text && j-i >= 3 && cues[j-1].end-cues[i].start >= 6000) {
+            for (let n=i; n<j; n++) cues[n].suspectLoop = true;
+        }
+        i=j;
+    }
+}
+
+function soundLabel(text) {
+    return /^(?:взрывы?|взрыв|выстрелы?|explosions?|explosionen|gunshots?|groans?|schüsse|stöhnen|applause|applaus)$/iu.test(
+        text.replace(/^[\s\p{P}*]+|[\s\p{P}*]+$/gu,''));
+}
+
 async function translate(cues, folder, checkStop) {
     const cache = join(folder, `translation-${cues[0].id}.json`);
     const key = [workflow, backend, model, cues];
     const saved = loadCheckpoint(cache, key);
     if (saved) return saved;
-    const spoken = cues.filter(c => !c.timingUnclear && !c.musicOnly && !musicLabel(c.original));
+    const spoken = cues.filter(c => !c.timingUnclear && !c.musicOnly && !musicLabel(c.original) && !c.suspectLoop && !soundLabel(c.original));
     const translated = spoken.length ? await recoverTranslations(spoken, checkStop) : [];
     const rows = cues.map(c => translated.find(r => r.id === c.id) ?? {id:c.id,status:'music',de:''});
     saveCheckpoint(cache, key, rows);
@@ -807,6 +849,8 @@ export function assembleReview(cue, row) {
     if (cue.timingUnclear) return {...cue,status:'unclear',de:'',
         reason:'Whisper meldet keine Dauer. Hörposition prüfen und Zeitgrenzen manuell festlegen.'};
     if (cue.musicOnly || musicLabel(cue.original)) return {...cue,status:'music',de:'',reason:'Musik oder Gesang erkannt. Bei Bedarf gegenhören.'};
+    if (soundLabel(cue.original) || cue.suspectLoop) return {...cue,status:'unclear',de:'',
+        reason:cue.suspectLoop ? 'Mögliche Whisper-Wiederholung. Gegenhören.' : 'Mögliche Geräuschangabe. Gegenhören.'};
     let { status, reason } = row;
     if (cue.conflict || cue.mixedAudio) {
         status = 'unclear';
@@ -829,7 +873,10 @@ export function assembleReview(cue, row) {
             reason = 'Wenig Text über eine lange Tonpassage. Sprache und Zeitmarken prüfen.';
         }
     }
-    if (status === 'foreign' && Number.isFinite(cue.wordConfidence) && cue.wordConfidence < 0.5) {
+    // Short, uncertain readings often translate a German reply into another
+    // language or pick up the first words of a song at a scene boundary.
+    const minimumConfidence = cue.end - cue.start <= 4000 ? 0.70 : 0.50;
+    if (status === 'foreign' && Number.isFinite(cue.wordConfidence) && cue.wordConfidence < minimumConfidence) {
         status = 'unclear';
         reason = 'Unsichere Spracherkennung. Ton vor dem Einfügen prüfen.';
     }
@@ -886,7 +933,79 @@ export function subtitleLines(text) {
     return best < 0 ? text : text.slice(0, best) + '\r\n' + text.slice(best + 1);
 }
 
-export function makeDraft(review) {
+export function hasAudibleSamples(pcm) {
+    // Signed 16-bit mono at 16 kHz. Require 10 ms worth of samples above
+    // about -60 dBFS. A single click or codec dither is not dialogue.
+    let audible = 0;
+    for (let i=0;i+1<pcm.length;i+=2) {
+        if (Math.abs(pcm.readInt16LE(i)) >= 33 && ++audible >= 160) return true;
+    }
+    return false;
+}
+
+function audibleCue(source,cue) {
+    const result = spawnSync(ffmpeg, ['-v','error','-nostdin','-ss',String(cue.start/1000),
+        '-i',source.path,'-map','0:'+source.audioStreamIndex,'-t',String((cue.end-cue.start)/1000),
+        '-ac','1','-ar','16000','-f','s16le','pipe:1'],
+        {windowsHide:true,timeout:30000,maxBuffer:2*1024*1024});
+    if (result.error || result.status !== 0) throw new Error(result.error?.message ||
+        result.stderr?.toString().trim() || 'Tonprüfung fehlgeschlagen.');
+    return hasAudibleSamples(result.stdout);
+}
+
+export function confirmSpeech(cue, readings) {
+    const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const text = normalize(cue.original);
+    const expected = (cue.sourceLanguage || cue.language).split('-')[0];
+    // One word can match by chance, especially in effects or a countdown.
+    // Require independent acoustic support in the short window as well.
+    const isolated = !text.includes(' ');
+    if (isolated && cue.end-cue.start > 4000) return false;
+    const supported = r => !isolated || (r.languageProbability >= 0.60 &&
+        r.wordConfidence >= (cue.languageProbability >= 0.90 ? 0.50 : 0.70));
+    // Both windows can carry the surrounding German language tag. Accept
+    // only a verbatim, multi-word switch with substantial translated content.
+    if (expected === 'mixed' && cue.audit === 'ok' && cue.wordConfidence >= 0.90 && cue.de) {
+        const words = new Set(text.split(' '));
+        const output = new Set(normalize(cue.de).split(' '));
+        const changed = [...words].filter(w=>!output.has(w)).length;
+        if (changed >= 3 && changed >= words.size*0.6 && readings.some(r =>
+            r.language === 'de' && r.start < cue.end && r.end > cue.start && !r.musicOnly &&
+            !r.mixedAudio && r.wordConfidence >= 0.60 &&
+            (' '+normalize(r.original)+' ').includes(' '+text+' '))) return true;
+    }
+    const matching = readings.filter(r => r.end > cue.start && r.start < cue.end &&
+        supported(r) &&
+        r.language !== 'de' && (r.language === expected || expected === 'mixed') &&
+        !r.musicOnly && !r.mixedAudio && !musicLabel(r.original) && !soundLabel(r.original));
+    const heard = normalize(matching.map(r => r.original).join(' '));
+    if (!text || !heard) return false;
+    if ((' '+heard+' ').includes(' '+text+' ')) return true;
+    // Longer phrases can span several overlapping probes. Require both ends
+    // and at least 80% of distinct words before keeping the translation.
+    const words = [...new Set(text.split(' '))], found = new Set(heard.split(' '));
+    return cue.end-cue.start > 4000 && words.length >= 5 && found.has(words[0]) &&
+        found.has(words.at(-1)) && words.filter(w=>found.has(w)).length >= words.length*0.8;
+}
+
+export function makeDraft(review, durationMs) {
+    // A brief gap between music detections can be a sung line, rap or a
+    // real interjection. Keep the text for listening instead of guessing.
+    let lastMusicEnd = -Infinity;
+    const nextMusic = new Array(review.length);
+    let musicStart = Infinity;
+    for (let i=review.length-1; i>=0; i--) {
+        nextMusic[i] = musicStart;
+        if (review[i].musicOnly) musicStart = review[i].start;
+    }
+    for (const [i,row] of review.entries()) {
+        if (row.musicOnly) lastMusicEnd = Math.max(lastMusicEnd,row.end);
+        if (row.status === 'foreign' && row.start-lastMusicEnd <= 3000 &&
+            nextMusic[i]-row.end <= 3000 && row.end-row.start <= 6000) {
+            row.status = 'unclear';
+            row.reason = 'Kurze Stelle zwischen Musikpassagen. Gesang oder Dialog gegenhören.';
+        }
+    }
     // Disagreeing overlapping windows can turn German audio into plausible
     // foreign text. Keep both readings visible, but never publish a guess.
     for (let i=1; i<review.length; i++) {
@@ -908,7 +1027,12 @@ export function makeDraft(review) {
             if (!german || german.status === 'music' || musicLabel(german.original) || /^[[(](?:applaus|applause|stille|silence|noise|lärm)[\])]$/iu.test(german.original.trim()) || german.status === 'foreign' || !/\p{L}/u.test(german.original)) continue;
             const other = german === prev ? row : prev;
             const overlap = Math.min(row.end, prev.end) - row.start;
-            if (other.status === 'foreign' && overlap >= 0.6 * (other.end - other.start)) {
+            const normalize = s => (s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+            // A neighbouring window can contain only the tail of the same
+            // German sentence that Whisper rendered in English elsewhere.
+            const sameGerman = overlap >= 500 && normalize(other.de).length >= 8 &&
+                normalize(other.de) === normalize(german.original);
+            if (other.status === 'foreign' && (sameGerman || overlap >= 0.6 * (other.end - other.start))) {
                 other.status = 'unclear';
                 other.reason = 'Abweichender deutscher Dialog im Nachbarabschnitt. Gegenhören.';
             }
@@ -947,13 +1071,18 @@ export function makeDraft(review) {
         i=j+1;
     }
     const draft = [];
-    for (const cue of review.filter(row => row.status === 'foreign')) {
+    const subtitles = review.filter(row => row.status === 'foreign');
+    for (const [i,cue] of subtitles.entries()) {
         const rendered = subtitleLines(cue.de);
+        // Keep speech evidence intact. Extend only the rendered subtitle
+        // into available space, never past the next subtitle or the film.
+        const limit = Math.min(durationMs ?? cue.end, subtitles[i+1]?.start ?? Infinity);
+        const displayEnd = Math.max(cue.end, Math.min(limit,cue.start+1000));
         if (rendered.split('\r\n').some(line => line.length > 42) ||
-            cue.de.length > 20 * (cue.end - cue.start) / 1000) {
+            cue.de.length > 20 * (displayEnd - cue.start) / 1000) {
             cue.reason ||= 'Lange Zeile oder kurze Lesezeit. Bei Bedarf kürzen.';
         }
-        draft.push(`${draft.length + 1}\r\n${stamp(cue.start)} --> ${stamp(cue.end)}\r\n${rendered}`);
+        draft.push(`${draft.length + 1}\r\n${stamp(cue.start)} --> ${stamp(displayEnd)}\r\n${rendered}`);
     }
     return draft;
 }
@@ -988,7 +1117,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     const saved = read(statePath);
     if (JSON.stringify(saved.source) !== JSON.stringify(source) || saved.model !== model || saved.backend !== backend) throw new Error('Filmstatus passt nicht zur Quelle.');
     console.log(`${parse(source.path).name} → ${folder}`);
-    const starts = Array.from({ length: Math.ceil(source.durationMs / clipMs) }, (_, index) => index * clipMs);
+    const starts = Array.from({ length: Math.ceil(source.audioEndMs / clipMs) }, (_, index) => index * clipMs);
     const cacheAt = start => loadCheckpoint(clipCache(folder, start), clipCache(folder, start));
     const missing = starts.filter(start => !cacheAt(start));
     let completed = starts.length - missing.length;
@@ -1015,7 +1144,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     // four-second probes covering the whole core before forcing a language.
     const uncertain = [];
     for (const [index, rows] of batches.entries()) {
-        const start = starts[index], span = Math.min(clipMs,source.durationMs-start);
+        const start = starts[index], span = Math.min(clipMs,source.audioEndMs-start);
         const first = rows.find(c => !c.edge && !c.musicOnly && !c.mixedAudio);
         if (span < 12000 || first?.languageProbability == null || first.languageProbability >= 0.75) continue;
         if (rows.some(c => c.timingUnclear || c.musicOnly || c.mixedAudio) || rows.map(c=>c.original).join('').length < 40) continue;
@@ -1059,7 +1188,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     // Keep alternative readings in review only. Never replace the original.
     const checks = cues.filter(c => c.recheck && !c.edge);
     const probes = c => [c.start, Math.floor((c.start+c.end-4000)/2), c.end-4000];
-    const needed = [...new Set(checks.flatMap(probes))].filter(start => !cached(start));
+    const needed = [...new Set(checks.flatMap(probes))].filter(start => start < source.audioEndMs && !cached(start));
     for (let n=0; n<needed.length; n+=clipsPerLoad) {
         checkStop();
         await transcribeGroup(source, folder, needed.slice(n,n+clipsPerLoad), checkStop, () => {}, true);
@@ -1078,6 +1207,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     if (checks.length) cues = cues.sort((a,b)=>a.start-b.start).map((c,i)=>({...c,id:i+1}));
     atomicWrite(join(folder, 'Transkript.txt'), cues.map(cue =>
         `${stamp(cue.start)} – ${stamp(cue.end)} [${cue.language}] ${cue.original}`).join('\r\n') + '\r\n');
+    markRepetitions(cues);
     update('Deutsch vorbereiten', 80, { transcribed: true, lines: cues.length });
     const review = [];
     for (let start = 0; start < cues.length; start += 20) {
@@ -1092,7 +1222,39 @@ async function analyze(entry, queuePath, update, checkStop) {
         update('Bedeutung prüfen', 99);
         await auditTranslations(review, folder, checkStop);
     }
-    const draft = makeDraft(review);
+    // Compare candidate dialogue with a fresh short decode. The translation
+    // model cannot detect plausible text hallucinated from effects or a dub.
+    for (const c of review) {
+        if (c.status !== 'foreign') continue;
+        checkStop();
+        if (!audibleCue(source,c)) {
+            c.status='unclear';
+            c.reason='Kein ausreichendes Tonsignal im erkannten Zeitraum. Gegenhören.';
+        }
+    }
+    const candidates = review.filter(c=>c.status === 'foreign');
+    if (source.durationMs > clipMs && candidates.length) {
+        const offsets = c => {
+            const count = Math.max(1,Math.ceil((c.end-c.start)/4000));
+            const last = Math.max(0,source.audioEndMs-4000);
+            return Array.from({length:count},(_,i)=>Math.min(last,Math.max(0,Math.floor(
+                c.start+(i+0.5)*(c.end-c.start)/count-2000))));
+        };
+        const missing = [...new Set(candidates.flatMap(offsets))].filter(t=>!cached(t));
+        update('Spracherkennung gegenprüfen',99);
+        for (let i=0;i<missing.length;i+=clipsPerLoad) {
+            checkStop();
+            await transcribeGroup(source, folder, missing.slice(i,i+clipsPerLoad), checkStop, ()=>{},true);
+        }
+        for (const c of candidates) {
+            c.speechConfirmed = confirmSpeech(c,offsets(c).flatMap(t=>cached(t) ?? []));
+            if (!c.speechConfirmed) {
+                c.status='unclear';
+                c.reason='Kurze Gegenprobe bestätigt Sprache oder Wortlaut nicht. Gegenhören.';
+            }
+        }
+    }
+    const draft = makeDraft(review,source.durationMs);
     checkStop();
     update('Ergebnis speichern', 99);
     assertSource(source);

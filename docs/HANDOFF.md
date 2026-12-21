@@ -4,6 +4,14 @@
 
 ## Arbeitsstand vom 21. Dezember 2026
 
+### Wiederanlauf und Tonprüfung
+
+Die sieben zuletzt fehlgeschlagenen Filme des autorisierten Testlaufs wurden in der Entwicklungskopie mit Whisper Vulkan, YAMNet und lokalem Ollama erneut verarbeitet. Alle sieben erreichten die redaktionelle Prüfung. Neun Übersetzungsvorschläge aus zwei Filmen wurden am Originalton gegengehört. Bei fünf Filmen verblieb nach der Prüfung kein Vorschlag. Das ist kein Nachweis vollständiger Erkennung. Die Stichproben dienten auch zum Anpassen der Regeln und sind kein unabhängiger Abschlusstest.
+
+- Erneute Verarbeitung über `node auto.mjs run "<Ordner>" --retry-failed-first` nur für den vorherigen, gestoppten oder abgeschlossenen Ordner. Ein laufender Worker lädt neue Regeln erst beim nächsten Start. Intakte abgeschlossene Ergebnisse werden übernommen. Redaktionelle Fassungen und Freigaben schützen.
+- Ein kurzer Zweitdurchlauf prüft den Wortlaut, bei einzelnen Wörtern zusätzlich die Sicherheit der Erkennung. Ein überlappender gleichlautender deutscher Originalsatz kann eine Rückübersetzung entlarven. Bei digitaler Stille kann Whisper zweimal denselben Text erfinden. Deshalb wird der Pegel im tatsächlichen Zeitfenster des Vorschlags geprüft.
+- Die Tests mit echten Filmen ergänzen die automatisierte Suite. In `pipeline.test.mjs` sind Whisper und FFmpeg echt, die Modellantworten simuliert. Für weitere Bewertungen zusätzliche, ungesehene Filmstellen mit bekannten Dialogen, Gesang und Effekten heranziehen. Zurückgehaltene echte Dialoge gesondert zählen.
+
 Diese Übersicht trennt lokal getestete Funktionen von offenen Abnahmekriterien. Arbeite bei eigenen Tests mit einer frischen Projektkopie und separaten Testmedien.
 
 | Priorität | Was vorhanden ist | Was noch zu belegen ist |

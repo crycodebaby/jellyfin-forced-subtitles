@@ -5,6 +5,24 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { audioEndMs, hasAudibleSamples } from '../subtitle-queue.mjs';
+
+test('silent candidate windows reject dither and isolated clicks', () => {
+    const pcm = Buffer.alloc(32000);
+    assert.equal(hasAudibleSamples(pcm),false);
+    for (let i=0;i<pcm.length;i+=2) pcm.writeInt16LE(-1,i);
+    pcm.writeInt16LE(32000,0);
+    assert.equal(hasAudibleSamples(pcm),false);
+    for (let i=0;i<320;i+=2) pcm.writeInt16LE(-40,i);
+    assert.ok(hasAudibleSamples(pcm));
+});
+
+test('schedule only cores covered by audio and preserve unknown or longer durations', () => {
+    const end = (duration, start_time = '0') => audioEndMs({start_time:'0'}, {duration,start_time},6022916);
+    assert.equal(Math.ceil(end('6013.471995') / 20000), 301);
+    assert.equal(end('6013.471995','2'), 6015472);
+    for (const value of ['N/A', undefined, '0', '-1', '6024']) assert.equal(end(value),6022916);
+});
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));

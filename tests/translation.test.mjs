@@ -3,11 +3,69 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { auditRows, auditTranslations, applyAudit, recoverTranslations } from '../subtitle-queue.mjs';
+import { auditRows, auditTranslations, applyAudit, recoverTranslations, markRepetitions, confirmSpeech } from '../subtitle-queue.mjs';
 import { assembleReview, interruptibleTranslation, validateRows, makeDraft, subtitleLines } from '../subtitle-queue.mjs';
 
 const cue = { id: 1, start: 0, end: 2400, original: 'Hello there!', language: 'en' };
 const translated = { id: 1, sourceLanguage: 'en', status: 'foreign', de: 'Guten Tag!' };
+
+test('a verified switch within a German window survives but German paraphrases do not', () => {
+    const line = {...cue,original:'Ja, muchas gracias por todo!',language:'de',sourceLanguage:'mixed',
+        audit:'ok',de:'Danke für alles!',wordConfidence:0.95};
+    const probe = {...line,original:'Gut. Ja, muchas gracias por todo. Bis bald.',wordConfidence:0.65};
+    assert.ok(confirmSpeech(line,[probe]));
+    assert.equal(confirmSpeech(line,[{...probe,mixedAudio:true}]),false);
+    assert.equal(confirmSpeech({...line,audit:'uncertain'},[probe]),false);
+    const de = {...line,original:'Komm, wir dürfen nicht aufgeben.',de:'Komm, wir sollten nicht aufgeben.'};
+    assert.equal(confirmSpeech(de,[de]),false);
+});
+
+test('a short overlapping German reading can expose a translation of the dub', () => {
+    const line = {...cue,...translated,end:3000,run:'a'};
+    const german = {...cue,original:'Guten Tag.',start:1800,end:2600,language:'de',status:'unclear',run:'b'};
+    assert.deepEqual(makeDraft([line,german]),[]);
+    assert.equal(line.status,'unclear');
+    assert.equal(makeDraft([{...line,status:'foreign'},{...german,original:'Anderer Satz.'}]).length,1);
+});
+
+test('short subtitles use spare display time without crossing the next cue or film end', () => {
+    const rows = [0,850,2400].map(start=>({...cue,...translated,start,end:start+350}));
+    const draft = makeDraft(rows,3000);
+    assert.match(draft[0],/--> 00:00:00,850/);
+    assert.match(draft[1],/--> 00:00:01,850/);
+    assert.match(draft[2],/--> 00:00:03,000/);
+    assert.equal(rows[0].end,350);
+});
+
+test('a short second decode must agree in time, language and wording', () => {
+    assert.ok(confirmSpeech(cue,[{...cue,original:'Hello, there.'}]));
+    for (const change of [{original:'Hello where?'},{original:'*Gunshot*'},{language:'de'},
+        {musicOnly:true},{mixedAudio:true},{start:3000,end:5000}]) {
+        assert.equal(confirmSpeech(cue,[{...cue,...change}]),false);
+    }
+    assert.equal(confirmSpeech(cue,[]),false);
+});
+
+test('one-word matches require independent confidence and plausible duration', () => {
+    const line = {...cue,original:'Go!',languageProbability:0.8};
+    const probe = {...line,wordConfidence:0.91};
+    assert.ok(confirmSpeech(line,[probe]));
+    for (const change of [{wordConfidence:0.12},{languageProbability:0.4},{wordConfidence:0.56}]) {
+        assert.equal(confirmSpeech(line,[{...probe,...change}]),false);
+    }
+    assert.equal(confirmSpeech({...line,end:7000},[probe]),false);
+    assert.ok(confirmSpeech({...line,languageProbability:0.95},[{...probe,wordConfidence:0.56}]));
+});
+
+test('hold long repeated phrases across boundaries and isolated sound labels without dropping spoken sentences', () => {
+    const items = [0,2500,5000,14000].map(start=>({...cue,start,end:start+2400}));
+    markRepetitions(items);
+    assert.deepEqual(items.map(c=>assembleReview(c,translated).status), ['unclear','unclear','unclear','foreign']);
+    for (const original of ['-Взрывы!', '*Gunshot*', 'Explosionen!']) {
+        assert.equal(assembleReview({...cue,original},translated).status,'unclear');
+    }
+    assert.equal(assembleReview({...cue,original:'I heard explosions.'}, {...translated,de:'Ich hörte Explosionen.'}).status,'foreign');
+});
 
 test('malformed language code isolates one cue and keeps correct neighbors', async t => {
     const cues = [1,2,3].map(id=>({...cue,id}));
@@ -52,7 +110,7 @@ test('semantic holds preserve evidence and never create automatic subtitles', ()
     assert.deepEqual(makeDraft([row]), []);
 });
 
-test('audit checks only prospective subtitles, stops on malformed output and binds cache to both texts', async t => {
+test('audit holds malformed results for review and binds cache to both texts', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'jfs-audit-'));
     t.after(() => rmSync(dir, {recursive:true,force:true}));
     let calls = 0;
@@ -64,7 +122,11 @@ test('audit checks only prospective subtitles, stops on malformed output and bin
         const content = ++calls === 1 ? '{}' : JSON.stringify({rows:[{id:1,verdict:'ok'}]});
         return Response.json({message:{content}, choices:[{message:{content}}]});
     });
-    await assert.rejects(check(), /Bedeutungsprüfung/);
+    await check();
+    assert.equal(candidate.status, 'unclear');
+    assert.equal(candidate.audit, 'uncertain');
+    assert.deepEqual(makeDraft([candidate]), []);
+    Object.assign(candidate, translated);
     assert.deepEqual(readdirSync(dir), []);
     await check();
     await check();
@@ -123,6 +185,8 @@ test('TV subtitles preserve words, prefer phrase boundaries and never add a thir
 test('low confidence and inconsistent language labels require review without losing text', () => {
     for (const [source, row] of [
         [{ ...cue, wordConfidence: 0.4 }, translated],
+        [{ ...cue, language:'de', wordConfidence: 0.641 }, translated],
+        [{ ...cue, wordConfidence: 0.572 }, {...translated,sourceLanguage:'mixed'}],
         [cue, { ...translated, sourceLanguage: 'de' }],
         [cue, { ...translated, sourceLanguage: 'de-AT' }],
         [cue, { ...translated, status: 'german', de: '' }],

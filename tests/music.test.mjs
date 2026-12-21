@@ -4,6 +4,15 @@ import assert from 'node:assert/strict';
 import { acousticEvidence, assembleReview, makeDraft } from '../subtitle-queue.mjs';
 const speech = {start:0,end:1600,run:'a',language:'en',original:'Get out!'};
 const row = {status:'foreign',de:'Raus!'};
+test('a short lyric between music windows is held but nearby dialogue remains eligible', () => {
+    const music = start => ({...speech,start,end:start+2000,status:'music',musicOnly:true});
+    const line = start => ({...speech,...row,start,end:start+3000});
+    const rap = line(2000), after = line(11000);
+    assert.equal(makeDraft([music(0),rap,music(7000),after]).length,1);
+    assert.equal(rap.status,'unclear');
+    assert.equal(rap.de,row.de);
+    assert.equal(after.status,'foreign');
+});
 test('explicit lyrics and music never become a dialogue draft', () => {
     for (const original of ['♪ Some lyrics ♪','♫ ♫','[upbeat music playing]','(singing) Some words',
         '[Singing in French]', '[Música de fondo]', '[instrumental]', 'МУЗЫКАЛЬНАЯ ЗАСТАВКА','(音楽)']) {
