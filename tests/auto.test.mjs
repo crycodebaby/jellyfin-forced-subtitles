@@ -2,14 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, copyFileSync, existsSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, readFileSync, copyFileSync, existsSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 function fixture(t) {
-    const dir = mkdtempSync(join(tmpdir(), 'jfs-test-auto-'));
+    const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'jfs-test-auto-'));
     t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     const media = join(dir, 'Filme Ä');
     const queue = join(dir, 'runs', 'queue');

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exitCode, run, score, scoreScene, validateManifest } from '../tools/scene-test.mjs';
@@ -85,7 +85,7 @@ test('strict mode exposes every unmatched proposal, ambiguous match and millisec
 test('scene isolation cleans temporary copies and keeps evidence after a failed extraction', {
     skip: process.platform !== 'win32',
 }, t => {
-    const base = mkdtempSync(join(tmpdir(), 'scene test '));
+    const base = mkdtempSync(join(realpathSync.native(tmpdir()), 'scene test '));
     t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 3 }));
     mkdirSync(join(base, 'models'));
     mkdirSync(join(base, 'tools', 'whisper-vulkan'), { recursive: true });

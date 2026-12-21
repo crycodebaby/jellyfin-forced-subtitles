@@ -4,14 +4,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('monitor filters films, binds individual approvals to edits and recovers after a crash', {
     skip: process.platform !== 'win32',
 }, t => {
-    const root = mkdtempSync(join(tmpdir(), 'jfs-ui-'));
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'jfs-ui-'));
     t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
     const media = join(root, 'Filme');
     const folder = join(root, 'runs', 'queue', '0000000000000001');
@@ -211,7 +211,7 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
 test('a reopened monitor pauses its own live automatic run by run ID', {
     skip: process.platform !== 'win32',
 }, async t => {
-    const root = mkdtempSync(join(tmpdir(), 'jfs-ui-resume-'));
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'jfs-ui-resume-'));
     t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
     const media = join(root, 'Filme');
     const status = join(root, 'runs', 'auto', 'status.json');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-    copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
+    copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync,
     statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,7 @@ const approved = '1\n00:00:00,000 --> 00:00:01,000\nGuten Morgen!\n';
 
 // Each adversarial case gets its own queue, film directory and subprocess.
 function fixture(t) {
-    const root = mkdtempSync(join(tmpdir(), 'jfs-safety-'));
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'jfs-safety-'));
     t.after(() => rmSync(root, { force: true, recursive: true }));
     const movies = join(root, 'Filme [Test]');
     const out = join(root, 'runs', 'queue');

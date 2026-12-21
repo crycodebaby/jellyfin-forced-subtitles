@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync,
     readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,7 +33,7 @@ function fakeOllama() {
 test('real Vulkan audio → interrupted translation → cached retry → review without publication', {
     skip: process.platform !== 'win32' || (missing && 'Run Setup.ps1 and install FFmpeg first'),
 }, t => {
-    const dir = mkdtempSync(join(tmpdir(), 'jfs-e2e-'));
+    const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'jfs-e2e-'));
     t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     const movies = join(dir, 'Filme mit Leerzeichen');
     const film = join(movies, 'Testfilm.mkv');
