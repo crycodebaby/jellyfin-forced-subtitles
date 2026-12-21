@@ -23,4 +23,4 @@ jobs:
           }
           node --check subtitle-queue.mjs
       - name: Test with synthetic media
-        run: node --test tests/queue.test.mjs
+        run: node --test "tests/*.test.mjs"
