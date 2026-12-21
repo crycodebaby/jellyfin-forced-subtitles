@@ -297,18 +297,29 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
     $publish.Enabled = $false
     $phaseLabels = @{
         'Wartet' = 'Wartet'
-        'Fehler' = 'Problem beim Verarbeiten'
+        'Fehler' = 'Film nicht abgeschlossen'
         'Film prüfen' = 'Tonspur prüfen'
         'Whisper analysiert' = 'Ton in Text umwandeln'
+        'Spracherkennung gegenprüfen' = 'Sprachwechsel prüfen'
+        'Bedeutung prüfen' = 'Übersetzung prüfen'
         'Deutsch vorbereiten' = 'Ins Deutsche übersetzen'
         'Ergebnis speichern' = 'Entwurf und Prüfliste speichern'
         'Zur Prüfung' = 'Bereit zur Prüfung'
         'Vorhandene deutsche Spur' = 'Schon eine deutsche Spur'
         'Keine Vorschläge' = 'Keine Vorschläge'
         'Übersprungen' = 'Bewusst übersprungen'
-        'Prüfung nötig' = 'Problem beim Verarbeiten'
+        'Prüfung nötig' = 'Erneut versuchen'
         'Unterbrochen' = 'Angehalten'
         'Eingespielt' = 'Freigegeben'
+    }
+
+    $workSteps = @{
+        'Film prüfen' = 1
+        'Whisper analysiert' = 2
+        'Spracherkennung gegenprüfen' = 2
+        'Deutsch vorbereiten' = 3
+        'Bedeutung prüfen' = 3
+        'Ergebnis speichern' = 4
     }
 
     function Read-LibraryJson([string]$path) {
@@ -678,7 +689,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $state.result = $item
         $filmButton.Enabled = [bool]$item.path -and [IO.Path]::GetExtension($item.path) -match '^\.(mkv|mp4|m4v|avi|mov|wmv|webm|ts|m2ts|mpg|mpeg)$'
         $resultButton.Enabled = [bool]$folder
-        $skipFilm.Enabled = !$state.auto -and [bool]$item.path -and $item.phase -in 'Wartet','Film prüfen','Whisper analysiert','Deutsch vorbereiten','Ergebnis speichern','Unterbrochen','Übersprungen'
+        $skipFilm.Enabled = !$state.auto -and [bool]$item.path -and ($workSteps.ContainsKey($item.phase) -or $item.phase -in 'Wartet','Unterbrochen','Übersprungen')
         $skipFilm.Text = if ($item.phase -eq 'Übersprungen') { 'Film wieder einreihen' } else { 'Diesen Film überspringen' }
         $draft.Enabled = [bool]$folder
         $draft.ReadOnly = [bool]$state.preview -or $item.phase -eq 'Eingespielt'
@@ -791,18 +802,24 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 if ($item.phase -eq 'Zur Prüfung' -and $latest.phase -eq 'Eingespielt' -and $latest.folder -eq $item.folder) {
                     $item.phase = 'Eingespielt'
                 }
-                if ($interrupted -and $item.phase -in 'Whisper analysiert','Deutsch vorbereiten','Film prüfen','Ergebnis speichern') {
+                if ($interrupted -and $workSteps.ContainsKey([string]$item.phase)) {
                     $item.phase = 'Unterbrochen'
                 }
                 if ($queueFilter.SelectedIndex -eq 1 -and $item.phase -ne 'Zur Prüfung') { continue }
                 if ($queueFilter.SelectedIndex -eq 2 -and !$item.error -and $item.phase -notin 'Prüfung nötig','Fehler') { continue }
-                if ($queueFilter.SelectedIndex -eq 3 -and $item.phase -notin 'Wartet','Film prüfen','Whisper analysiert','Deutsch vorbereiten','Ergebnis speichern','Unterbrochen') { continue }
+                if ($queueFilter.SelectedIndex -eq 3 -and !$workSteps.ContainsKey([string]$item.phase) -and $item.phase -notin 'Wartet','Unterbrochen') { continue }
                 $name = [IO.Path]::GetFileNameWithoutExtension($item.path)
                 if ($needle -and !$name.Contains($needle, [StringComparison]::OrdinalIgnoreCase)) { continue }
                 $row = $queue.RowTemplate.Clone()
                 $index = $rows.Count
+                $hint = if ($item.error -like 'Leere Whisper-Zeitspanne bei *') {
+                    ($item.error -replace '^Leere Whisper-Zeitspanne bei ', 'Zeitmarke ohne Dauer bei ') + ' Erneut prüfen.'
+                } elseif ($item.error) { $item.error }
+                elseif ($item.retryLast -and $item.phase -eq 'Wartet') { 'Neuer Versuch nach den übrigen Filmen' }
+                else { '' }
                 $row.CreateCells($queue, [object[]]@($name, ($phaseLabels[$item.phase] ?? $item.phase), $item.percent,
-                    $item.lines, $item.unclear, $item.error))
+                    $item.lines, $item.unclear, $hint))
+                $row.Cells[5].ToolTipText = if ($item.error) { "$hint`n$($item.error)" } else { $hint }
                 $row.Tag = $item
                 $rows.Add($row)
                 $row.Cells[0].ToolTipText = $item.path
@@ -821,7 +838,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             $queue.Rows.Clear()
             if ($rows.Count) { $queue.Rows.AddRange($rows.ToArray()) }
             if ($selectedIndex -lt 0 -and !$selectedPath) {
-                $current = $queue.Rows | Where-Object { $_.Tag.phase -in 'Whisper analysiert','Deutsch vorbereiten','Unterbrochen','Ergebnis speichern' } |
+                $current = $queue.Rows | Where-Object { $workSteps.ContainsKey([string]$_.Tag.phase) -or $_.Tag.phase -eq 'Unterbrochen' } |
                     Select-Object -First 1
                 if ($current) { $selectedIndex = $current.Index }
             }
@@ -844,7 +861,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 if ($item.phase -eq 'Zur Prüfung') { $reviewCount++ }
                 if ($item.phase -eq 'Vorhandene deutsche Spur') { $skipCount++ }
                 if ($item.phase -eq 'Übersprungen') { $intentional++ }
-            } elseif ($snapshot.running -and !$active.Count -and $item.phase -in 'Whisper analysiert','Deutsch vorbereiten','Film prüfen','Ergebnis speichern') {
+            } elseif ($snapshot.running -and !$active.Count -and $workSteps.ContainsKey([string]$item.phase)) {
                 $active = @($item)
             }
         }
@@ -856,6 +873,8 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $hasProblems = [bool]$snapshot.error -or $errorCount -gt 0
         $counts.Text = "$complete / $total erledigt   ·   $reviewCount zur Prüfung   ·   $errorCount Fehler"
         $counts.ForeColor = if ($hasProblems) { $amber } else { $accentColor }
+        $counts.Cursor = if ($filmErrors) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
+        $tips.SetToolTip($counts, $(if ($filmErrors) { 'Klicken, um zwischen Problemen und allen Filmen zu wechseln.' } else { $counts.Text }))
         Set-ProgressValue ((100 * $complete + ($active.percent | Measure-Object -Sum).Sum) / [math]::Max(1,$total))
         $state.resume = [bool]$snapshot.stopped -or $interrupted -or (!$snapshot.running -and $hasProblems -and !$state.preview)
         $start.Text = if ($state.resume) { 'Fortsetzen' } else { 'Untertitel vorbereiten' }
@@ -874,13 +893,15 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             elseif ($reviewCount) { 'Original und Übersetzung vergleichen. Unklare Stellen gegenhören und den Entwurf vor der Freigabe prüfen.' }
             else { "$skipCount mit vorhandener Spur · $intentional übersprungen · $errorCount mit Fehlern" }
         $phase = if ($state.preview) { 0 }
-            elseif ($active.Count) { @('Suche','Film prüfen','Whisper analysiert','Deutsch vorbereiten','Ergebnis speichern').IndexOf($active[0].phase) }
+            elseif ($active.Count) { $workSteps[$active[0].phase] }
             elseif (!$snapshot.running -and $reviewCount) { 5 }
             elseif (!$state.preview -and !$snapshot.running -and $total) { -1 } else { 0 }
         Set-Phase $phase
         if ($state.auto) {
             $resume = $state.resume
-            $autoStart.Text = if ($resume) { 'Fortsetzen' } else { 'Automatik starten' }
+            $open = [math]::Max(0, $total - $complete - $filmErrors)
+            $autoStart.Text = if ($resume -and !$open -and $filmErrors -and !$snapshot.stopped) { 'Erneut versuchen' }
+                elseif ($resume) { 'Fortsetzen' } else { 'Automatik starten' }
             if ($state.preview) {
                 $status.Text = if ($total -eq 1) { 'Vorschau · 1 Film gefunden' } else { "Vorschau · $total Filme gefunden" }
                 $detail.Text = 'Noch keine Verarbeitung. Mit „Automatik starten“ werden Tonspuren ausgewertet und Entwürfe erstellt.'
@@ -899,8 +920,17 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 Set-ProgressValue 0
             } elseif ($snapshot.running -and !$active.Count) {
                 $status.Text = 'Verarbeitung vorbereiten…'
+            } elseif (!$snapshot.running -and $snapshot.error -like 'Status passt nicht zur aktiven Warteschlange*') {
+                $status.Text = "Lauf unterbrochen · $open offen · $filmErrors fehlgeschlagen"
+                $detail.Text = '„Fortsetzen“ prüft den gewählten Ordner erneut. Gespeicherte Abschnitte bleiben erhalten. Fehlerhafte Filme kommen zuletzt.'
+            } elseif (!$snapshot.running -and $open -and $snapshot.error) {
+                $status.Text = "Verarbeitung gestoppt · $open Filme offen"
+                $detail.Text = $snapshot.error
+            } elseif (!$snapshot.running -and $filmErrors -and !$snapshot.stopped) {
+                $status.Text = "Durchlauf beendet · $complete erledigt · $filmErrors Fehler"
+                $detail.Text = '„Probleme“ zeigt die betroffenen Filme. „Erneut versuchen“ prüft den Ordner und verwendet fertige Ergebnisse weiter.'
             } elseif (!$snapshot.running -and $snapshot.error) {
-                $status.Text = 'Automatik mit Hinweisen beendet'
+                $status.Text = 'Ordner und Verarbeitung prüfen'
                 $detail.Text = $snapshot.error
             } elseif (!$snapshot.running -and !$snapshot.stopped -and !$total -and !$hasProblems) {
                 $status.Text = 'Keine passenden Filmdateien gefunden'
@@ -992,6 +1022,8 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $state.liveOwner = 0
         $state.resume = $false
         $counts.Text = ''
+        $counts.Cursor = [Windows.Forms.Cursors]::Default
+        $tips.SetToolTip($counts, '')
         $status.ForeColor = $dialog.ForeColor
         $stop.Enabled = $false
         Show-LibraryTab 0
@@ -1034,7 +1066,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         if ($automatic) {
             $heading.Text = 'Automatik'
             $changeMode.Text = 'Jellyfin-Auswahl…'
-            $intro.Text = 'Ordner wählen und starten. Erst nach deiner Freigabe wird eine Untertiteldatei neben dem Film gespeichert.'
+            $intro.Text = 'Einzelne Filmfehler halten den Lauf nicht auf. Untertitel werden erst nach deiner Freigabe neben dem Film gespeichert.'
             if (!$Verify -and [IO.File]::Exists($autoStatus)) { Restore-AutomaticView }
         } else {
             $heading.Text = 'Jellyfin-Auswahl'
@@ -1126,6 +1158,15 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         } catch { $status.Text = $_.Exception.Message }
     }
     $queueFilter.Add_SelectedIndexChanged({ Refresh-QueueFilter })
+    function Toggle-FilmProblems {
+        if ($counts.Cursor -ne [Windows.Forms.Cursors]::Hand) { return }
+        try {
+            if ($state.dirty) { Save-CurrentDraft }
+            $search.Clear()
+            $queueFilter.SelectedIndex = if ($queueFilter.SelectedIndex -eq 2) { 0 } else { 2 }
+        } catch { $status.Text = $_.Exception.Message }
+    }
+    $counts.Add_Click({ Toggle-FilmProblems })
     $searchDelay = [Windows.Forms.Timer]::new()
     $searchDelay.Interval = 250
     $searchDelay.Add_Tick({ $searchDelay.Stop(); Refresh-QueueFilter })
@@ -1359,8 +1400,11 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             } elseif ($mode -eq 'auto') {
                 Show-QueueSnapshot -Force
                 if ($code -ne 0 -and $errors.Trim()) {
-                    $status.Text = 'Automatik mit Hinweisen beendet'
-                    $detail.Text = ($errors.Trim() -split '\r?\n')[-1]
+                    $lastError = ($errors.Trim() -split '\r?\n')[-1]
+                    if (!$state.resume -or !$history.Text.Contains($lastError)) {
+                        $status.Text = 'Automatik konnte nicht weiterarbeiten'
+                        $detail.Text = $lastError
+                    }
                     $history.Text += [Environment]::NewLine + $errors
                 }
             } elseif ($mode -eq 'excerpt' -and $code -eq 0) {

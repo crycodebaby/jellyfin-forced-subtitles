@@ -21,7 +21,8 @@ const send = data => console.log(JSON.stringify(data));
 const excluded = /^(?:\.|\$|Windows$|WindowsApps$|Program Files(?: \(x86\))?$|Users$|ProgramData$|Recovery$|System Volume Information$|AppData$|PerfLogs$|node_modules$|Config\.Msi$|extras?$|trailers?$|samples?$|featurettes?$|behind[- ]the[- ]scenes$|deleted[- ]scenes$|interviews?$|scenes$|shorts$|other$|bonus$)/i;
 const done = new Set(['Zur Prüfung', 'Keine Vorschläge', 'Eingespielt']);
 const skipped = new Set(['Vorhandene deutsche Spur', 'Übersprungen']);
-const active = new Set(['Film prüfen', 'Whisper analysiert', 'Deutsch vorbereiten', 'Ergebnis speichern']);
+const active = new Set(['Film prüfen', 'Whisper analysiert', 'Spracherkennung gegenprüfen',
+    'Deutsch vorbereiten', 'Bedeutung prüfen', 'Ergebnis speichern']);
 const extensions = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'webm', 'ts', 'm2ts', 'mpg', 'mpeg']);
 const collator = new Intl.Collator('de', { numeric: true });
 const snapshots = new Map();
@@ -162,6 +163,8 @@ function cachedItem(path, ledger) {
 
     // A ledger row alone is insufficient after a crash, source replacement or manual cache cleanup.
     const previous = ledger[key];
+    // Let untouched films and interrupted work through before retrying failures.
+    if (previous?.phase === 'Prüfung nötig') item.retryLast = true;
     const folder = previous?.folder;
     if (done.has(previous?.phase) && typeof folder === 'string' && dirname(folder) === queue && existsSync(folder)
         && !lstatSync(folder).isSymbolicLink() && isComplete(folder)) {
@@ -352,7 +355,8 @@ async function run(input, preview) {
         try {
             persist(state);
             await scan(state, false);
-            const pending = state.items.filter(i => i.phase === 'Wartet');
+            const pending = state.items.filter(i => i.phase === 'Wartet')
+                .sort((a,b) => Number(!!a.retryLast) - Number(!!b.retryLast));
             if (pending.length && !existsSync(stop)) {
                 state.phase = 'Vorbereitung';
                 persist(state);

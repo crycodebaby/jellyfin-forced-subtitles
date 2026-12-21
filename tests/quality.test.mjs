@@ -5,8 +5,24 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
     batchSize, reconcile, validateRows, assembleReview, makeDraft, speechEnd, consensusLanguage, detectedProbability, languageProbes,
-    loadCheckpoint, saveCheckpoint, markComplete, isComplete,
+    loadCheckpoint, saveCheckpoint, markComplete, isComplete, whisperTiming,
 } from '../subtitle-queue.mjs';
+
+test('zero duration at 41:20 leaves only a listening marker, never a draft', () => {
+    const clip = {core:2480000, start:2478000, frames:[]};
+    const segment = {offsets:{from:2000,to:2000},text:'Hola'};
+    const marker = whisperTiming(segment,clip,2480300);
+    assert.deepEqual(marker,{start:2480000,end:2480300,evidence:{timingUnclear:true}});
+    const row = assembleReview({...marker,...marker.evidence,original:'Hola'}, {status:'foreign',de:'Hallo'});
+    assert.equal(row.status,'unclear');
+    assert.equal(row.de,'');
+    assert.deepEqual(makeDraft([row]),[]);
+    assert.equal(whisperTiming(segment,clip,2480000),null);
+    assert.equal(whisperTiming(segment,clip,2490000,true),null);
+    assert.equal(whisperTiming({...segment,text:'...'},clip,2490000),null);
+    assert.throws(()=>whisperTiming({...segment,offsets:{from:2,to:1}},clip,2490000),/Ungültige/);
+    assert.equal(whisperTiming({...segment,offsets:{from:2000,to:4000}},clip,2490000).end,2482000);
+});
 
 test('language confidence belongs to the correct Whisper input, including a missing log line', () => {
     const log = "main: processing 'a.wav'\r\nmain: processing 'b.wav'\r\n" +

@@ -431,6 +431,26 @@ export function speechEnd(segment) {
     return tail ? last + 350 : to;
 }
 
+// A zero-length token is not a subtitle. Keep actual words for listening
+// at their source position, without guessing a publishable interval.
+export function whisperTiming(segment, clip, durationMs, probe = false) {
+    const from = segment.offsets?.from, to = segment.offsets?.to;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 ||
+        to < from || typeof segment.text !== 'string') {
+        throw new Error(`Ungültige Whisper-Zeitmarke bei ${stamp(clip.core)}.`);
+    }
+    if (!segment.text.trim()) return null;
+    const limit = Math.min(durationMs, clip.core + (probe ? 4000 : clipMs + overlapMs));
+    if (clip.start + from >= limit) return null;
+    const evidence = acousticEvidence(clip.frames,from,to);
+    const start = clip.start + (evidence.speechFrom ?? from);
+    const end = Math.min(limit, clip.start + (evidence.speechTo ?? speechEnd(segment)));
+    if (end > start) return {start,end,evidence};
+    if (probe || !/[\p{L}\p{N}]/u.test(segment.text)) return null;
+    const point = clip.start + from;
+    return {start:point,end:Math.min(limit,point+1000),evidence:{timingUnclear:true}};
+}
+
 export function detectedProbability(stderr, index, language) {
     const section = stderr.split(/^main: processing /m)[index + 1];
     const match = section?.match(/auto-detected language: ([a-z]{2,3}) \(p = ([01]\.\d+)\)/);
@@ -482,17 +502,10 @@ async function transcribeGroup(source, folder, coreStarts, checkStop, reportClip
             const languageProbability = detectedProbability(stderr, clips.indexOf(clip), data.result.language);
             const cues = [];
             for (const segment of data.transcription) {
-                const from = segment.offsets?.from;
-                const to = segment.offsets?.to;
-                if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 ||
-                    to < from || typeof segment.text !== 'string') {
-                    throw new Error(`Ungültige Whisper-Zeitmarke bei ${stamp(clip.core)}.`);
-                }
-                const evidence = acousticEvidence(clip.frames,from,to);
-                const start = clip.start + (evidence.speechFrom ?? from);
-                const end = Math.min(source.durationMs, probe ? clip.start+4000 : Infinity, clip.start + (evidence.speechTo ?? speechEnd(segment)));
-                if (!segment.text.trim()) continue;
-                if (end <= start) throw new Error(`Leere Whisper-Zeitspanne bei ${stamp(clip.core)}.`);
+                const timing = whisperTiming(segment, clip, source.durationMs, probe);
+                if (!timing) continue;
+                const {start,end,evidence} = timing;
+                const {from,to} = segment.offsets;
                 const midpoint = (start + end) / 2;
                 const edge = midpoint < clip.core || midpoint >= clip.core + clipMs;
                 const tokens = Array.isArray(segment.tokens) ? segment.tokens.filter(t =>
@@ -773,7 +786,7 @@ async function translate(cues, folder, checkStop) {
     const key = [workflow, backend, model, cues];
     const saved = loadCheckpoint(cache, key);
     if (saved) return saved;
-    const spoken = cues.filter(c => !c.musicOnly && !musicLabel(c.original));
+    const spoken = cues.filter(c => !c.timingUnclear && !c.musicOnly && !musicLabel(c.original));
     const translated = spoken.length ? await recoverTranslations(spoken, checkStop) : [];
     const rows = cues.map(c => translated.find(r => r.id === c.id) ?? {id:c.id,status:'music',de:''});
     saveCheckpoint(cache, key, rows);
@@ -785,6 +798,8 @@ async function translate(cues, folder, checkStop) {
 const nonLatinLetter = /[\p{L}--[\p{Script_Extensions=Latin}\p{Script=Common}]]/v;
 
 export function assembleReview(cue, row) {
+    if (cue.timingUnclear) return {...cue,status:'unclear',de:'',
+        reason:'Whisper meldet keine Dauer. Hörposition prüfen und Zeitgrenzen manuell festlegen.'};
     if (cue.musicOnly || musicLabel(cue.original)) return {...cue,status:'music',de:'',reason:'Musik oder Gesang erkannt. Bei Bedarf gegenhören.'};
     let { status, reason } = row;
     if (cue.conflict || cue.mixedAudio) {
@@ -997,10 +1012,10 @@ async function analyze(entry, queuePath, update, checkStop) {
         const start = starts[index], span = Math.min(clipMs,source.durationMs-start);
         const first = rows.find(c => !c.edge && !c.musicOnly && !c.mixedAudio);
         if (span < 12000 || first?.languageProbability == null || first.languageProbability >= 0.75) continue;
-        if (rows.some(c => c.musicOnly || c.mixedAudio) || rows.map(c=>c.original).join('').length < 40) continue;
+        if (rows.some(c => c.timingUnclear || c.musicOnly || c.mixedAudio) || rows.map(c=>c.original).join('').length < 40) continue;
         uncertain.push({index,start,original:first.language, offsets:languageProbes(start,span)});
     }
-    if (uncertain.length) update('Spracherkennung gegenprüfen', 79);
+    if (uncertain.length) update('Spracherkennung gegenprüfen', 80);
     const pendingChecks = uncertain.flatMap(c=>c.offsets).filter(t=>!cached(t));
     for (let i=0; i<pendingChecks.length; i+=clipsPerLoad) {
         await transcribeGroup(source, folder, pendingChecks.slice(i,i+clipsPerLoad), checkStop, () => {}, true);
@@ -1025,7 +1040,7 @@ async function analyze(entry, queuePath, update, checkStop) {
             const corrected = retry(start);
             // Preserve automatic transcript in clip-*.json. Never silently
             // discard speech because a forced decoding yielded no usable text.
-            if (!corrected?.some(c=>!c.musicOnly && !c.edge) || lang === 'de' || original === 'de') {
+            if (!corrected?.some(c=>!c.musicOnly && !c.edge && !c.timingUnclear) || lang === 'de' || original === 'de') {
                 for (const row of batches[index]) row.conflict = true;
                 continue;
             }
@@ -1126,6 +1141,8 @@ async function runQueue(path, statusPath, drive) {
     const descriptions = {
         'Film prüfen': 'Datei und Tonspur prüfen.',
         'Whisper analysiert': 'Ton anhören und gesprochene Wörter mit Filmzeiten aufschreiben.',
+        'Spracherkennung gegenprüfen': 'Unsichere Sprachwechsel erneut anhören.',
+        'Bedeutung prüfen': 'Übersetzung mit dem Original vergleichen.',
         'Deutsch vorbereiten': 'Fremdsprachige Stellen ins Deutsche übertragen und unsichere Stellen markieren.',
         'Ergebnis speichern': 'Zeitmarken prüfen und Entwurf mit Prüfliste speichern.',
         'Vorhandene deutsche Spur': 'Deutsche Spur vorhanden. Film übersprungen.',

@@ -172,6 +172,15 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
         throw 'Manual single failure counted as completed.'
     }
     $state.auto = $true
+    $snapshot.error = 'Status passt nicht zur aktiven Warteschlange.'
+    $snapshot.items[2].phase = 'Unterbrochen'
+    $snapshot.items[2].error = ''
+    $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
+    Show-QueueSnapshot -Force
+    if ($autoStart.Text -ne 'Fortsetzen' -or $status.Text -notmatch '1 offen' -or $detail.Text -notmatch 'Fortsetzen') {
+        throw 'A previous incompatible worker status needs a clear recovery action.'
+    }
+    $snapshot.error = ''
     $snapshot.running = $true
     $snapshot.ownerPid = $PID
     $snapshot.runId = [guid]::NewGuid().ToString()
@@ -183,11 +192,32 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
     [IO.File]::WriteAllText($autoLock, "$PID")
     Show-QueueSnapshot -Force
     if (!$stop.Enabled -or $state.percent -eq 100) { throw 'Active run is not stoppable or rounds to 100.' }
+    foreach ($phaseName in 'Spracherkennung gegenprüfen','Bedeutung prüfen') {
+        $snapshot.items[2].phase = $phaseName
+        $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
+        Show-QueueSnapshot -Force
+        if ($status.Text -ne $phaseLabels[$phaseName] -or !$stop.Enabled) { throw 'Missing active QA step.' }
+    }
     [IO.File]::Delete($autoLock)
     Show-QueueSnapshot
     if ($stop.Enabled -or $autoStart.Text -ne 'Fortsetzen' -or $queue.Rows[2].Tag.phase -ne 'Unterbrochen') {
         throw 'Stale snapshot must expose resume after worker loss.'
     }
+    $snapshot.running = $false
+    $snapshot.error = 'Status passt nicht zur aktiven Warteschlange.'
+    $snapshot.items = @(
+        @{path='Test-A.mkv';phase='Prüfung nötig';percent=36;error='Leere Whisper-Zeitspanne bei 00:41:20,000.'}
+        @{path='Test-B.mkv';phase='Unterbrochen';percent=1}
+        @{path='Test-C.mkv';phase='Vorhandene deutsche Spur';percent=100}
+    ) + @(1..627 | ForEach-Object { @{path="Wartet$_.mkv";phase='Wartet';percent=0} })
+    $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
+    Show-QueueSnapshot -Force
+    if ($queue.RowCount -ne 630 -or $counts.Text -notmatch '1 / 630 erledigt.*1 Fehler' -or
+        $status.Text -notmatch '628 offen' -or $autoStart.Text -ne 'Fortsetzen') { throw 'Incorrect 630-film recovery state.' }
+    Toggle-FilmProblems
+    if ($queue.RowCount -ne 1 -or $queue.Rows[0].Cells[5].Value -notmatch '00:41:20') { throw 'Missing time on failed film.' }
+    Toggle-FilmProblems
+    if ($queue.RowCount -ne 630) { throw 'Unable to return to full list.' }
     $state.status = Join-Path $monitorFolder 'selection-C.json'
     try { Resume-Selection; throw 'Missing selection must never start drive analysis.' }
     catch { if ($_.Exception.Message -notmatch 'Filmauswahl') { throw } }

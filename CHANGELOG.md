@@ -2,6 +2,12 @@
 
 ## Windows-Beta vom 21. Dezember 2026
 
+### Automatik fortsetzen
+
+- Sprach- und Bedeutungsprüfung laufen als reguläre Schritte der Automatik. Der Monitor zeigt bei Abbrüchen getrennt, wie viele Filme offen und wie viele fehlgeschlagen sind.
+- Der Fehlerzähler filtert die Liste. Beim Neustart kommen zuvor fehlgeschlagene Filme zuletzt.
+- Fehlende Dauer bei einzelnen Whisper-Wörtern führt zu einer Hörposition für die manuelle Prüfung. Der Film läuft weiter. Umgekehrte oder ungültige Zeitstempel bleiben Fehler.
+
 ### Für den ersten Start
 
 - Die [Einrichtung](README.md#einrichtung) erklärt Downloads, lokale Übersetzung und die optionale Musikerkennung. Das Setup prüft auch bereits vorhandene Whisper-Dateien. Falls PowerShell eine Datei nicht laden kann, versucht es Node.js mit denselben Prüfsummen.
