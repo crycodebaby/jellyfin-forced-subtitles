@@ -3,11 +3,31 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { auditRows, auditTranslations, applyAudit } from '../subtitle-queue.mjs';
+import { auditRows, auditTranslations, applyAudit, recoverTranslations } from '../subtitle-queue.mjs';
 import { assembleReview, interruptibleTranslation, validateRows, makeDraft, subtitleLines } from '../subtitle-queue.mjs';
 
 const cue = { id: 1, start: 0, end: 2400, original: 'Hello there!', language: 'en' };
 const translated = { id: 1, sourceLanguage: 'en', status: 'foreign', de: 'Guten Tag!' };
+
+test('malformed language code isolates one cue and keeps correct neighbors', async t => {
+    const cues = [1,2,3].map(id=>({...cue,id}));
+    t.mock.method(globalThis,'fetch',(_,opts)=>{
+        const inputs=JSON.parse(JSON.parse(opts.body).messages.at(-1).content);
+        const rows=inputs.map(({id})=>({...translated,id,sourceLanguage:id===2?'English':'en'}));
+        return Response.json({message:{content:JSON.stringify({rows})}});
+    });
+    const rows=await recoverTranslations(cues,()=>{});
+    assert.deepEqual(rows.map(r=>[r.id,r.status]),[[1,'foreign'],[2,'unclear'],[3,'foreign']]);
+    const held=assembleReview(cues[1],rows[1]);
+    assert.equal(held.de,'');
+    assert.match(held.reason,/Sprachcode/);
+    assert.deepEqual(makeDraft([held]),[]);
+});
+
+test('connection failures are never mistaken for a bad translation row', async t=>{
+    t.mock.method(globalThis,'fetch',async()=>{throw new Error('offline-test')});
+    await assert.rejects(recoverTranslations([cue],()=>{}),/offline-test/);
+});
 
 test('semantic QA rejects reordered, incomplete, duplicate and invented verdicts', () => {
     const a = {id: 1, verdict:'ok'}, b = {id: 3, verdict:'meaning'};

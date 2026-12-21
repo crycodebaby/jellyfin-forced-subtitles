@@ -628,11 +628,12 @@ async function requestTranslations(cues, signal) {
         'Keine Erklärungen, keine Sprecherstriche. Eigennamen beibehalten. Bei bloßen Namen oder nicht verständlicher Sprache wähle unclear.',
         'Auch ein einzelnes fremdsprachiges Wort kann wichtig sein. Nutze benachbarte Zeilen als Kontext, ohne Texte zwischen IDs zu verschieben.',
         'Beispiele für verschiedene Zeilen in derselben Szene:',
-        '„Kann ich Ihnen helfen?“ ergibt {"id":1,"status":"german","de":""}.',
-        '„Ja, natürlich.“ ergibt {"id":2,"status":"german","de":""}.',
-        '„Merci pour votre aide.“ ergibt {"id":3,"status":"foreign","de":"Danke für Ihre Hilfe."}.',
-        '„Komm, hurry up!“ ergibt {"id":4,"status":"foreign","de":"Beeil dich!"}.',
-        '„[Musik]“ ergibt {"id":5,"status":"unclear","de":""}.',
+        'Nutze und für unbekannte Sprache und zxx für Geräusche. Keine ausgeschriebenen Sprachnamen oder leeren Sprachcodes.',
+        '„Kann ich Ihnen helfen?“ ergibt {"id":1,"sourceLanguage":"de","status":"german","de":""}.',
+        '„Ja, natürlich.“ ergibt {"id":2,"sourceLanguage":"de","status":"german","de":""}.',
+        '„Merci pour votre aide.“ ergibt {"id":3,"sourceLanguage":"fr","status":"foreign","de":"Danke für Ihre Hilfe."}.',
+        '„Komm, hurry up!“ ergibt {"id":4,"sourceLanguage":"mixed","status":"foreign","de":"Beeil dich!"}.',
+        '„[Musik]“ ergibt {"id":5,"sourceLanguage":"zxx","status":"unclear","de":""}.',
     ].join(' ');
     const rowSchema = { type: 'object', required: ['id', 'sourceLanguage', 'status', 'de'], properties: {
         id: { type: 'integer' }, sourceLanguage: { type: 'string' }, status: { type: 'string', enum: ['foreign', 'german', 'unclear'] }, de: { type: 'string' },
@@ -769,10 +770,15 @@ export async function auditTranslations(review, folder, checkStop) {
     }
 }
 
-async function recoverTranslations(cues, checkStop) {
+export async function recoverTranslations(cues, checkStop) {
     try { return await interruptibleTranslation(cues, checkStop); } catch (error) {
         if (!(error instanceof TranslationFormatError)) throw error;
-        if (cues.length === 1) throw error;
+        if (cues.length === 1) {
+            checkStop();
+            // Use the original ID, never a possibly mismatched answer from the model.
+            return [{id:cues[0].id, status:'unclear', de:'',
+                reason:error.message + ' Original anhören und bei Bedarf selbst übersetzen.'}];
+        }
         const middle = Math.ceil(cues.length / 2);
         return [
             ...await recoverTranslations(cues.slice(0, middle), checkStop),
