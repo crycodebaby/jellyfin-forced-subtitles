@@ -9,7 +9,11 @@ Ein Film läuft auf Deutsch. Für ein kurzes Gespräch wechseln zwei Figuren ins
 > **Beta · Windows x64 · Vulkan · Deutsche Oberfläche**
 > Die Anwendung läuft eigenständig auf deinem PC. Du brauchst weder ein Jellyfin-Plugin noch einen API-Schlüssel. Die ZIP enthält den Quellcode. Die Modelle werden bei der Einrichtung separat geladen.
 
-![Der Windows-Monitor zeigt Filmstatus, Originaldialog, deutschen Entwurf und offene Prüfungen](docs/monitor.png)
+![Whisper Studio mit Filmfortschritt, Warteschlange und Fehlermeldung](docs/studio.gif)
+
+*Beispieldaten, zeitlich gerafft.* Links siehst du die Phase des aktuellen Films, rechts die gesamte Warteschlange. **Zum Film** springt zur aktiven Zeile. **Fehler öffnen** zeigt den betroffenen Titel.
+
+Nach fünf Minuten ohne neue Statusmeldung wechselt die Anzeige in einen Wartezustand. Das allein bedeutet noch keinen Absturz. Der Monitor hält die Verarbeitung dabei nicht an. Für eine ruhige Darstellung setze vor dem Start in PowerShell `$env:JFS_REDUCED_MOTION = 1`.
 
 *Beispiel mit fiktiven Filmen. Oben siehst du den Fortschritt, unten die Stellen des ausgewählten Films. „3 / 3 erledigt“ bedeutet, dass die Analyse beendet ist. Drei Zeilen warten hier noch auf deine Entscheidung.*
 
@@ -89,7 +93,7 @@ In diesem Modus entfallen Ollama-Installation, `ollama pull` und `ollama list`. 
 
 ## Erster Film
 
-1. Öffne **Whisper-Monitor.cmd** und wähle in der **Automatik** mit **Ordner wählen…** einen kleinen Filmordner. **Nur Filme zählen** zeigt, welche Filme einschließlich Unterordnern erfasst werden.
+1. Öffne **Whisper-Monitor.cmd** und wähle in der **Automatik** mit **Ordner wählen** einen kleinen Filmordner. **Filme zählen** zeigt, welche Filme einschließlich Unterordnern erfasst werden.
 2. Prüfe den Umfang und klicke **Automatik starten**. Für einzelne Titel aus einer großen Bibliothek nutze stattdessen die [Jellyfin-Auswahl](WORKFLOW.md#einzelne-titel-aus-jellyfin).
 3. Öffne **Nächsten Entwurf prüfen** und filtere nach **Noch zu prüfen**. Vergleiche Namen, Aussage und Zeitmarken mit der Szene. Bearbeite den Entwurf bei Bedarf und bestätige jede relevante Stelle mit **Strg+Enter**. Auch bewusst ausgelassene Zeilen müssen geprüft werden. Änderungen an Text oder Zeit öffnen die betroffene Prüfung erneut.
 4. Bestätige **Für Jellyfin freigeben**. Aus `Film.mkv` und der geprüften Fassung entsteht das Dateipaar `Film.mkv` und `Film.de.forced.srt`. Die Videodatei bleibt unverändert.

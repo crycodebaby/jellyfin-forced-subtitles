@@ -8,6 +8,35 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+test('studio distinguishes delayed updates, pause, recovery and completion', {
+    skip: process.platform !== 'win32',
+}, () => {
+    const result = spawnSync('pwsh', ['-NoProfile', '-Command', `
+        $ErrorActionPreference = 'Stop'
+        . ./whisper-library.ps1
+        $live = @{running=$true}
+        Resolve-StudioState $live $false $false $true 2 1 0 299
+        Resolve-StudioState $live $false $false $false 2 1 0 300
+        Resolve-StudioState $live $false $true $false 2 1 0 301
+        $live.stopRequested=$true
+        Resolve-StudioState $live $false $false $false 2 1 0 1
+        Resolve-StudioState @{stopped=$true} $false $false $true 2 1 0 1
+        Resolve-StudioState @{} $false $false $true 2 1 0 1
+        Resolve-StudioState @{} $false $false $false 2 1 0 1
+        Resolve-StudioState @{} $false $false $false 2 2 1 1
+        Resolve-StudioState @{} $false $false $false 2 2 0 1
+        Resolve-StudioState @{} $false $false $false 0 0 0 1
+        Resolve-StudioState @{} $true $false $false 2 0 0 1
+        Resolve-StudioState @{running=$true;phase='Suche'} $false $false $false 0 0 0 1
+        Resolve-StudioState @{running=$true;phase='Vorbereitung'} $false $false $false 0 0 0 1
+    `], { cwd: new URL('../', import.meta.url), encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\s+/), [
+        'active', 'stale', 'interrupted', 'stopping', 'paused', 'failed', 'interrupted',
+        'review', 'done', 'empty', 'preview', 'scan', 'preflight',
+    ]);
+});
+
 test('monitor filters films, binds individual approvals to edits and recovers after a crash', {
     skip: process.platform !== 'win32',
 }, t => {
@@ -46,7 +75,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 . ./whisper-library.ps1
 Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path -VerifyActions {
     if ($save.Enabled -or $state.dirty) { throw 'Loading a draft must not mark it as changed.' }
-    if ($state.percent -ne 66 -or $counts.Text -notmatch '2 / 3 erledigt' -or $status.Text -notmatch 'Fehler') {
+    if ($state.percent -ne 66 -or $totalText.Text -ne '2 von 3 erledigt' -or $status.Text -notmatch 'Fehler') {
         throw 'A partial failure must not look complete.'
     }
     if ($reviewGrid.RowCount -ne 5 -or $reviewHint.Text -notmatch 'Musik / Gesang 1') { throw 'Music hidden in review.' }
@@ -168,7 +197,7 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
     $onlyFailure = @{running=$false; items=@(@{path=$snapshot.items[2].path;phase='Prüfung nötig';percent=100;error='Tonspur fehlt'})}
     $onlyFailure | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
     Show-QueueSnapshot -Force
-    if ($state.percent -ne 0 -or $counts.Text -notmatch '0 / 1 erledigt.*1 Fehler' -or $status.Text -notmatch 'Fehler') {
+    if ($state.percent -ne 0 -or $totalText.Text -ne '0 von 1 erledigt' -or $counts.Text -notmatch '1 Fehler' -or $status.Text -notmatch 'Fehler') {
         throw 'Manual single failure counted as completed.'
     }
     $state.auto = $true
@@ -196,7 +225,7 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
         $snapshot.items[2].phase = $phaseName
         $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
         Show-QueueSnapshot -Force
-        if ($status.Text -ne $phaseLabels[$phaseName] -or !$stop.Enabled) { throw 'Missing active QA step.' }
+        if (!$detail.Text.StartsWith($phaseLabels[$phaseName]) -or $state.visual -ne 'active' -or !$stop.Enabled) { throw 'Missing active QA step.' }
     }
     [IO.File]::Delete($autoLock)
     Show-QueueSnapshot
@@ -212,7 +241,7 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
     ) + @(1..627 | ForEach-Object { @{path="Wartet$_.mkv";phase='Wartet';percent=0} })
     $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
     Show-QueueSnapshot -Force
-    if ($queue.RowCount -ne 630 -or $counts.Text -notmatch '1 / 630 erledigt.*1 Fehler' -or
+    if ($queue.RowCount -ne 630 -or $totalText.Text -ne '1 von 630 erledigt' -or $counts.Text -notmatch '1 Fehler' -or
         $status.Text -notmatch '628 offen' -or $autoStart.Text -ne 'Fortsetzen') { throw 'Incorrect 630-film recovery state.' }
     Toggle-FilmProblems
     if ($queue.RowCount -ne 1 -or $queue.Rows[0].Cells[5].Value -notmatch '00:41:20') { throw 'Missing time on failed film.' }

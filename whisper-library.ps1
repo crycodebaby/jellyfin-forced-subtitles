@@ -1,4 +1,25 @@
 #requires -Version 7.0
+# Resolve the visible state from one snapshot. A saved running flag alone
+# is never proof of activity. Review and failure counts are independent.
+function Resolve-StudioState($snapshot, [bool]$preview, [bool]$interrupted,
+    [bool]$problems, [int]$total, [int]$finished, [int]$reviews, [double]$ageSeconds) {
+    if ($preview) { return 'preview' }
+    if ($interrupted) { return 'interrupted' }
+    if ($snapshot.running) {
+        if ($ageSeconds -ge 300) { return 'stale' }
+        if ($snapshot.stopRequested) { return 'stopping' }
+        if ($snapshot.phase -eq 'Suche') { return 'scan' }
+        if (!$snapshot.current.path -and $snapshot.phase -eq 'Vorbereitung') { return 'preflight' }
+        return 'active'
+    }
+    if ($snapshot.stopped) { return 'paused' }
+    if ($problems) { return 'failed' }
+    if (!$total) { return 'empty' }
+    if ($finished -lt $total) { return 'interrupted' }
+    if ($reviews) { return 'review' }
+    return 'done'
+}
+
 function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [scriptblock]$VerifyActions) {
     $scriptFile = Join-Path $PSScriptRoot 'subtitle-queue.mjs'
     $node = (Get-Command node.exe -ErrorAction Stop).Source
@@ -18,16 +39,16 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
     $dialog.StartPosition = if ($owner) { 'CenterParent' } else { 'CenterScreen' }
     $dialog.AutoScaleMode = 'Dpi'
     $dialog.Font = [Drawing.Font]::new('Segoe UI', 10)
-    $dialog.BackColor = [Drawing.ColorTranslator]::FromHtml('#111820')
+    $dialog.BackColor = [Drawing.ColorTranslator]::FromHtml('#10131F')
     $dialog.ForeColor = [Drawing.ColorTranslator]::FromHtml('#F0F6FC')
-    $panelColor = [Drawing.ColorTranslator]::FromHtml('#1D2935')
-    $accentColor = [Drawing.ColorTranslator]::FromHtml('#7DE0C3')
-    $edgeColor = [Drawing.ColorTranslator]::FromHtml('#354657')
-    $muted = [Drawing.ColorTranslator]::FromHtml('#B2C4D5')
-    $disabledInk = [Drawing.ColorTranslator]::FromHtml('#899DB1')
+    $panelColor = [Drawing.ColorTranslator]::FromHtml('#191E2E')
+    $accentColor = [Drawing.ColorTranslator]::FromHtml('#BAA9FF')
+    $edgeColor = [Drawing.ColorTranslator]::FromHtml('#2A3044')
+    $muted = [Drawing.ColorTranslator]::FromHtml('#ADB6CE')
+    $disabledInk = [Drawing.ColorTranslator]::FromHtml('#8993AB')
     $amber = [Drawing.ColorTranslator]::FromHtml('#FFD28B')
-    $warning = [Drawing.ColorTranslator]::FromHtml('#FFA59B')
-    $pickedColor = [Drawing.ColorTranslator]::FromHtml('#224D51')
+    $warning = [Drawing.ColorTranslator]::FromHtml('#FF998F')
+    $pickedColor = [Drawing.ColorTranslator]::FromHtml('#363257')
     $strong = [Drawing.Font]::new('Segoe UI Semibold', 10)
     $tips = [Windows.Forms.ToolTip]::new()
     $tips.AutoPopDelay = 12000
@@ -43,6 +64,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         if ($type -eq 'Button') {
             $control.FlatStyle = 'Flat'
             $control.FlatAppearance.BorderSize = 0
+            $control.FlatAppearance.MouseDownBackColor = $pickedColor
             $control.Cursor = [Windows.Forms.Cursors]::Hand
             # Disabled WinForms buttons otherwise use black text on our dark surface.
             $control.Add_Paint({
@@ -67,14 +89,14 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $grid.SelectionMode = 'FullRowSelect'
         $grid.RowHeadersVisible = $false
         $grid.AutoSizeColumnsMode = 'Fill'
-        $grid.RowTemplate.Height = 28
+        $grid.RowTemplate.Height = 34
         $grid.RowTemplate.MinimumHeight = 28
         $grid.BorderStyle = 'None'
         $grid.CellBorderStyle = 'SingleHorizontal'
         $grid.GridColor = $edgeColor
         $grid.ColumnHeadersBorderStyle = 'None'
         $grid.ColumnHeadersHeightSizeMode = 'DisableResizing'
-        $grid.ColumnHeadersHeight = 29
+        $grid.ColumnHeadersHeight = 32
         $grid.DefaultCellStyle.Padding = [Windows.Forms.Padding]::new(6,2,4,2)
         $grid.ColumnHeadersDefaultCellStyle.Padding = $grid.DefaultCellStyle.Padding
         $grid.BackgroundColor = $panelColor
@@ -84,7 +106,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $grid.DefaultCellStyle.SelectionForeColor = $dialog.ForeColor
         $grid.EnableHeadersVisualStyles = $false
         $grid.ColumnHeadersDefaultCellStyle.BackColor = $edgeColor
-        $grid.ColumnHeadersDefaultCellStyle.ForeColor = $dialog.ForeColor
+        $grid.ColumnHeadersDefaultCellStyle.ForeColor = $muted
         $grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = $edgeColor
         $grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = $dialog.ForeColor
         $grid.ColumnHeadersDefaultCellStyle.Font = $strong
@@ -132,38 +154,193 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
     $stop.ForeColor = $amber
     $autoStart.Font = $start.Font = $strong
     $stop.Enabled = $false
-    $steps = foreach ($name in '1   Filme finden','2   Tonspur prüfen','3   Ton in Text','4   Übersetzen','5   Entwurf sichern','6   Selbst prüfen') {
-        $label = Add-LibraryControl Label $name (20 + 176 * ([int]$state.stepIndex)) 130 170 25
-        $label.TextAlign = 'MiddleCenter'
-        $state.stepIndex++
-        $label
-    }
-    function Set-Phase([int]$index) {
-        for ($i = 0; $i -lt $steps.Count; $i++) {
-            $steps[$i].BackColor = if ($i -eq $index) { $accentColor } else { $panelColor }
-            $steps[$i].ForeColor = if ($i -eq $index) { $dialog.BackColor } else { $dialog.ForeColor }
-        }
-    }
-    $status = Add-LibraryControl Label 'Bereit' 20 159 1048 26
-    $status.Font = [Drawing.Font]::new('Segoe UI Semibold', 13)
+    # Studio header. Labels remain native controls for screen readers.
+    $hero = Add-LibraryControl Panel '' 20 57 1050 126
+    $hero.Anchor = 'Top,Left,Right'
+    $hero.BackColor = [Drawing.ColorTranslator]::FromHtml('#1B2034')
+    $rightPanel = Add-LibraryControl Panel '' 667 0 383 126 $hero
+    $rightPanel.Anchor = 'Top,Right'
+    $rightPanel.BackColor = [Drawing.ColorTranslator]::FromHtml('#20253B')
+    $small = [Drawing.Font]::new('Segoe UI Semibold',9)
+    $big = [Drawing.Font]::new('Segoe UI Semibold',17)
+    $lilac = [Drawing.ColorTranslator]::FromHtml('#C1B5FF')
+    $sea = [Drawing.ColorTranslator]::FromHtml('#63E1C5')
+    $badge = Add-LibraryControl Label 'BEREIT' 110 12 450 21 $hero
+    $badge.Font = $small
+    $badge.ForeColor = $lilac
+    $badge.Anchor = 'Top,Left,Right'
+    $filmPct = Add-LibraryControl Label '' 560 31 85 34 $hero
+    $filmPct.Font = $big
+    $filmPct.TextAlign = 'MiddleRight'
+    $filmPct.Anchor = 'Top,Right'
+    $status = Add-LibraryControl Label 'Bereit' 107 31 450 36 $hero
+    $status.Font = $big
+    $status.UseMnemonic=$false
     $status.AutoEllipsis = $true
     $status.Anchor = 'Top,Left,Right'
-    $detail = Add-LibraryControl Label 'Wähle ein Laufwerk und starte die Vorbereitung.' 20 186 1050 23
+    $detail = Add-LibraryControl Label '' 110 71 536 24 $hero
     $detail.AutoEllipsis = $true
+    $detail.UseMnemonic=$false
     $detail.Anchor = 'Top,Left,Right'
     $detail.ForeColor = $muted
-    $progress = Add-LibraryControl Panel '' 20 211 1050 5
+    $filmTrack = Add-LibraryControl Panel '' 112 102 531 4 $hero
+    $filmTrack.Anchor = 'Top,Left,Right'
+    $filmTrack.BackColor = $edgeColor
+    $filmFill = Add-LibraryControl Panel '' 0 0 0 4 $filmTrack
+    $filmFill.BackColor = $lilac
+    $filmTrack.AccessibleName = 'Fortschritt dieses Films'
+    $caption = Add-LibraryControl Label 'BIBLIOTHEK' 19 12 198 21 $rightPanel
+    $caption.Font = $small
+    $caption.ForeColor = $muted
+    $totalText = Add-LibraryControl Label 'Keine Filme geladen' 17 31 348 36 $rightPanel
+    $totalText.Font = $big
+    $totalText.AutoEllipsis = $true
+    $counts.Parent = $rightPanel
+    $counts.SetBounds(18,71,354,24)
+    $counts.TextAlign = 'TopLeft'
+    $counts.Font = $small
+    $counts.Anchor = 'Top,Left'
+    $progress = Add-LibraryControl Panel '' 21 102 341 4 $rightPanel
     $progress.BackColor = $edgeColor
     $progress.AccessibleName = 'Gesamtfortschritt'
-    $progressFill = Add-LibraryControl Panel '' 0 0 0 5 $progress
-    $progressFill.BackColor = $accentColor
-    $progress.Anchor = 'Top,Left,Right'
+    $progressFill = Add-LibraryControl Panel '' 0 0 0 4 $progress
+    $progressFill.BackColor = $sea
+    $actionLink = Add-LibraryControl Button 'Zum Film  →' 244 6 120 27 $rightPanel
+    $actionLink.Font = $small
+    $actionLink.ForeColor = $lilac
+    $actionLink.BackColor = $rightPanel.BackColor
+    $actionLink.Visible = $false
+    $actionLink.Add_Click({
+        if ($state.link -eq 'errors') { Toggle-FilmProblems; return }
+        if (!$state.followPath) { return }
+        try {
+            if ($state.dirty) { Save-CurrentDraft }
+            $search.Clear()
+            $queueFilter.SelectedIndex = 0
+            Refresh-QueueFilter
+            foreach ($r in $queue.Rows) {
+                if ($r.Tag.path -eq $state.followPath) {
+                    $queue.CurrentCell = $r.Cells[0]
+                    $queue.FirstDisplayedScrollingRowIndex = $r.Index
+                    $queue.Focus() | Out-Null
+                    break
+                }
+            }
+        } catch { Show-StudioError $_.Exception.Message }
+    })
+    $signal = Add-LibraryControl Panel '' 14 21 82 82 $hero
+    $signal.AccessibleName = 'Aktivität'
+    $signal.BackColor = $hero.BackColor
+    $buffering = [Windows.Forms.Control].GetProperty('DoubleBuffered',[Reflection.BindingFlags]'Instance,NonPublic')
+    foreach ($surface in $signal,$dialog) { $buffering.SetValue($surface,$true) }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $motion = [Windows.Forms.Timer]::new()
+    $motion.Interval = 80
+    $state.animate = [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled -and ![Windows.Forms.SystemInformation]::HighContrast -and !$env:JFS_REDUCED_MOTION
+    $state.frameStart = 0
+    $state.visual = 'idle'
+    $state.tone = $lilac
+    $state.fraction = 0.0
+    $state.goal = 0.0
+    $state.from = 0.0
+    $signal.Add_Paint({
+        $g = $_.Graphics
+        $g.SmoothingMode = 'AntiAlias'
+        $g.ScaleTransform(($this.Width / 82.0),($this.Height / 82.0))
+        $t = if ($state.animate) { ($clock.ElapsedMilliseconds - $state.frameStart) / 1000.0 } else { 2.0 }
+        $tone = $state.tone
+        $pen = [Drawing.Pen]::new($tone,3.8)
+        $pen.StartCap = $pen.EndCap = 'Round'
+        $wash = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(22,$tone))
+        try {
+            $g.FillEllipse($wash,3,3,76,76)
+            switch ($state.visual) {
+                { $_ -in 'failed','interrupted','stale' } {
+                    $radius = [single](22 + 7*[math]::Max(0,1-$t/1.1))
+                    $pen.Width = 2.5
+                    $g.DrawEllipse($pen,[single](41-$radius),[single](41-$radius),2*$radius,2*$radius)
+                    $pen.Width = 4
+                    $g.DrawLine($pen,41,29,41,43)
+                    $g.DrawLine($pen,41,52,41,53)
+                    break
+                }
+                { $_ -in 'review','done' } {
+                    $p = [Math]::Min(1.0,$t*2.7)
+                    $g.DrawLine($pen,24,41,36,53)
+                    $g.DrawLine($pen,36.0,53.0,(36+23*$p),(53-25*$p))
+                    break
+                }
+                { $_ -in 'paused','stopping' } {
+                    $pen.Width = 6
+                    foreach ($x in 33,49) { $g.DrawLine($pen,$x,27,$x,55) }
+                    break
+                }
+                default {
+                    for ($i=-4; $i -le 4; $i++) {
+                        $amp = if ($state.visual -in 'idle','empty','preview') { 0.32 + 0.12*[Math]::Sin(1.6*$t) }
+                            else { 0.66 + 0.33*[Math]::Sin(5*$t+$i*1.6) }
+                        $h = (2 + $amp * @(21,12,17,7,3)[[Math]::Abs($i)])
+                        $x = 41+7*$i
+                        $g.DrawLine($pen,[single]$x,[single](41-$h),[single]$x,[single](41+$h))
+                    }
+                }
+            }
+        } finally { $pen.Dispose(); $wash.Dispose() }
+    })
     function Set-ProgressValue([double]$value) {
         $state.percent = [math]::Clamp([int][math]::Floor($value), 0, 100)
         $progress.AccessibleDescription = "$($state.percent) %"
-        $progressFill.Width = [int]($progress.ClientSize.Width * $state.percent / 100)
+        $progressFill.Width = [int]($progress.ClientSize.Width * [math]::Clamp($value,0.0,100.0) / 100)
     }
-    $progress.Add_SizeChanged({ Set-ProgressValue $state.percent })
+    function Set-StudioMode([string]$key,[string]$label,[string]$path='', [int]$pct=-1) {
+        $tone = switch ($key) {
+            'failed' { $warning }
+            { $_ -in 'paused','interrupted','stopping','stale' } { $amber }
+            { $_ -in 'done','review' } { $sea }
+            default { $lilac }
+        }
+        $different = $path -ne $state.followPath
+        if ($key -ne $state.visual -or $different) {
+            $state.frameStart = $clock.ElapsedMilliseconds
+            $state.visual = $key
+            $motion.Interval=if ($key -in 'idle','empty','preview') { 160 } else { 80 }
+            $state.tone = $tone
+            $signal.Invalidate()
+        }
+        $badge.Text = $label
+        $status.Width = $filmPct.Right-$status.Left-$(if ($pct -ge 0) { $filmPct.Width+4 } else { 0 })
+        $signal.AccessibleDescription = $label
+        $badge.ForeColor = $filmPct.ForeColor = $filmFill.BackColor = $tone
+        $state.followPath = $path
+        $filmPct.Text = if ($pct -ge 0) { "$pct %" } else { '' }
+        $filmTrack.Visible = $pct -ge 0
+        $filmTrack.AccessibleDescription = $filmPct.Text
+        $fraction = [math]::Clamp($pct/100.0,0.0,1.0)
+        if ($different -or !$state.animate -or $fraction -lt $state.goal) { $state.fraction = $fraction }
+        if ($state.goal -ne $fraction -or $different) {
+            $state.from = $state.fraction
+            $state.goal = $fraction
+            $state.changedAt = $clock.ElapsedMilliseconds
+        }
+        $filmFill.Width = [int]($filmTrack.Width*$state.fraction)
+        $state.link = if ($path) { 'film' } elseif ($state.filmErrors) { 'errors' } else { '' }
+        $actionLink.Visible = [bool]$state.link
+        $actionLink.Text = if ($path) { 'Zum Film  →' } else { 'Fehler öffnen' }
+        $actionLink.AccessibleName = $actionLink.Text
+        Show-StudioSteps
+    }
+    $filmTrack.Add_SizeChanged({ $filmFill.Width = [int]($filmTrack.Width*$state.fraction) })
+    $motion.Add_Tick({
+        if (!$dialog.Visible -or $dialog.WindowState -eq 'Minimized' -or !$state.animate) { return }
+        if ($state.fraction -ne $state.goal) {
+            $p = [math]::Min(1.0,($clock.ElapsedMilliseconds-$state.changedAt)/420.0)
+            $state.fraction = $state.goal-($state.goal-$state.from)*[math]::Pow(1-$p,3)
+            $filmFill.Width = [int]($filmTrack.Width*$state.fraction)
+        }
+        if ($state.visual -in 'idle','scan','active','preflight','empty','preview' -or
+            ($clock.ElapsedMilliseconds-$state.frameStart) -lt 1200) { $signal.Invalidate() }
+    })
+
     $queueFilter = Add-LibraryControl ComboBox '' 20 228 222 29
     $queueFilter.DropDownStyle = 'DropDownList'
     $queueFilter.Items.AddRange(@('Alle Filme', 'Bereit zur Prüfung', 'Probleme', 'Läuft oder wartet'))
@@ -219,6 +396,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             $nav[$i].BackColor = if ($i -eq $index) { $pickedColor } else { $panelColor }
             $nav[$i].ForeColor = if ($i -eq $index) { $accentColor } else { $muted }
         }
+        if ($state.layoutReady) { Resize-Studio }
         if ($index -eq 3) { Show-DriveTotals }
         if ($index -eq 0 -and $state.reviewChanged) { Show-ReviewRows }
     }
@@ -295,6 +473,182 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
     $resultButton.Enabled = $false
     $save.Enabled = $false
     $publish.Enabled = $false
+    # Keep actions and editor visible at laptop size. Extra height is shared
+    # by the film list and the editor instead of leaving empty margins.
+    $dialog.SuspendLayout()
+    $dialog.Text = 'Smairys   ·   Whisper Studio'
+    $brand = Add-LibraryControl Label '◩' 20 12 32 32
+    $brand.Font = [Drawing.Font]::new('Segoe UI Symbol',16)
+    $brand.ForeColor = $lilac
+    $heading.SetBounds(54,10,208,37)
+    $heading.Font = [Drawing.Font]::new('Segoe UI Semibold',16)
+    $heading.Text = 'Whisper Studio'
+    $intro.SetBounds(262,18,390,24)
+    $intro.Font = $small
+    $intro.Text = 'SMAIRYS    /    UNTERTITEL'
+    $changeMode.SetBounds(704,10,180,35)
+    $workbench.SetBounds(894,10,176,35)
+    $workbench.Text='Ausschnitt testen'
+    $queueFilter.SetBounds(20,250,195,27)
+    $searchLabel.Visible=$true
+    $searchLabel.SetBounds(230,250,58,27)
+    $search.SetBounds(288,250,263,27)
+    $source.SetBounds(20,202,372,28)
+    $source.Anchor='Top,Left,Right'
+    $source.BackColor=$panelColor
+    foreach ($b in $browse,$preview,$autoStart,$stop) { $b.Anchor='Top,Right'; $b.Top=196 }
+    $browse.Text='Ordner wählen'
+    $preview.Text='Filme zählen'
+    $drive.Top=$driveCaption.Top=201
+    $start.Top=$pick.Top=196
+    $restore.Top=$skipFilm.Top=$nextReview.Top=246
+    $nextReview.Text='Nächster Entwurf   →'
+    $nextReview.BackColor=$pickedColor
+    $nextReview.ForeColor=$lilac
+    $restore.Text='Letzten Lauf laden'
+    $queue.SetBounds(20,291,1050,190)
+    $queue.Columns[0].FillWeight=205
+    $queue.Columns[1].DefaultCellStyle.Font=$small
+    $queue.Columns[5].DefaultCellStyle.ForeColor=$muted
+    $queue.Columns[5].HeaderText='Entwurf / Hinweis'
+    $queue.Columns[1].DefaultCellStyle.Padding=[Windows.Forms.Padding]::new(14,1,1,1)
+    foreach ($grid in $queue,$stats,$reviewGrid) { $buffering.SetValue($grid,$true) }
+    $queue.Columns[1].FillWeight=118
+    $queue.Columns[2].HeaderText='Film %'
+    $queue.Columns[2].FillWeight=50
+    foreach ($col in 2,3,4) { $queue.Columns[$col].DefaultCellStyle.Alignment='MiddleRight'; $queue.Columns[$col].HeaderCell.Style.Alignment='MiddleRight' }
+    $queue.Columns[5].FillWeight=125
+    $queue.Add_CellPainting({
+        if ($_.ColumnIndex -ne 1 -or $_.RowIndex -lt 0) { return }
+        $_.Paint($_.CellBounds,[Windows.Forms.DataGridViewPaintParts]::All)
+        $color = $_.CellStyle.ForeColor
+        $brush=[Drawing.SolidBrush]::new($color)
+        try {
+            $bounds=$_.CellBounds
+            $_.Graphics.FillEllipse($brush,($bounds.X+4),[int]($bounds.Y+$bounds.Height/2-3),6,6)
+        } finally { $brush.Dispose() }
+        $_.Handled=$true
+    })
+    $queue.Add_CellFormatting({
+        if ($_.RowIndex -lt 0 -or $_.ColumnIndex -notin 2,3,4) { return }
+        if ($null -eq $_.Value -or $_.Value -eq 0) { $_.Value='–'; $_.FormattingApplied=$true }
+        elseif ($_.ColumnIndex -eq 2) { $_.Value="$($_.Value) %"; $_.FormattingApplied=$true }
+    })
+    $nav[0].Text='Prüfliste'
+    $nav[1].Text='Untertitel'
+    $nav[3].Text='Statistik'
+    $publish.Text='Untertitel freigeben …'
+    $reviewHint.ForeColor=$muted
+    # During work, display the stage instead of disabled start controls.
+    $timeline = Add-LibraryControl Panel '' 405 196 532 37
+    $timeline.Anchor='Top,Right'
+    $timeline.Visible=$false
+    $stageText = @('Suche','Tonspur','Sprache','Deutsch','Prüfen','Sichern')
+    $segments = foreach ($i in 0..5) {
+        $segment = Add-LibraryControl Label $stageText[$i] ($i*89) 0 84 36 $timeline
+        $segment.Font=$small
+        $segment.TextAlign='MiddleCenter'
+        $segment
+    }
+    function Show-StudioSteps {
+        $running = $state.auto -and $state.visual -in 'scan','active','preflight','stopping','stale' -and ($state.liveOwner -or $state.worker)
+        $timeline.Visible=$running
+        foreach ($b in $browse,$preview,$autoStart) { $b.Visible=$state.auto -and !$running }
+        $restore.Visible=$state.auto -and !$running -and $restore.Enabled
+        if (!$running) { return }
+        $phase = [string]$state.lastFilm.phase
+        $index = switch ($phase) {
+            'Film prüfen' { 1 }
+            'Whisper analysiert' { 2 }
+            'Deutsch vorbereiten' { 3 }
+            'Spracherkennung gegenprüfen' { if ($state.lastFilm.percent -ge 99) {4} else {2} }
+            'Bedeutung prüfen' { 4 }
+            'Ergebnis speichern' { 5 }
+            default { if ($state.visual -eq 'scan') {0} else {-1} }
+        }
+        foreach ($i in 0..5) {
+            $segments[$i].BackColor = if ($i -eq $index) { $pickedColor } else { $dialog.BackColor }
+            $segments[$i].ForeColor = if ($i -eq $index) { $state.tone } elseif ($i -lt $index) { $sea } else { $disabledInk }
+            $segments[$i].Text=if ($i -lt $index) { '✓  '+$stageText[$i] } else { $stageText[$i] }
+        }
+    }
+    $updated = Add-LibraryControl Label '' 567 247 248 32
+    $updated.Anchor='Top,Right'
+    $updated.TextAlign='MiddleRight'
+    $updated.ForeColor=$muted
+    $updated.Font=$small
+    $updated.Visible=$false
+    $updated.UseMnemonic=$false
+    $tips.SetToolTip($updated,'Zeitpunkt des letzten gespeicherten Fortschritts auf diesem PC.')
+    $source.TabStop=$false
+    $tips.SetToolTip($signal,'Zeigt den Arbeitszustand. Die Welle ist keine Messung des Filmtons.')
+    $tips.SetToolTip($progress,'Gesamter Auftrag einschließlich übersprungener Filme.')
+    $tips.SetToolTip($filmTrack,'Fortschritt innerhalb des aktuellen Films.')
+    $tips.SetToolTip($stop,'Nach dem aktuellen Arbeitsschritt anhalten. Gespeicherte Abschnitte bleiben erhalten.')
+    $tips.SetToolTip($autoStart,'Fertige Ergebnisse bleiben erhalten. Vorhandene Zwischenschritte werden genutzt.')
+    $tips.SetToolTip($actionLink,'Zum aktuellen Film springen oder gemeldete Probleme anzeigen.')
+    $nextReview.Text='Zur nächsten Prüfung   →'
+    $brand.Text=''
+    $brand.Add_Paint({
+        $g=$_.Graphics
+        $g.SmoothingMode='AntiAlias'
+        $g.ScaleTransform(($this.Width/32.0),($this.Height/32.0))
+        $pen=[Drawing.Pen]::new($lilac,3.8)
+        $pen.StartCap=$pen.EndCap='Round'
+        try {
+            for($i=0;$i -lt 5;$i++) {
+                $h=@(5,10,7,12,4)[$i]
+                if ($i -ge 3) { $pen.Color=$sea }
+                $g.DrawLine($pen,(3+6*$i),(16-$h),(3+6*$i),(16+$h))
+            }
+        } finally { $pen.Dispose() }
+    })
+    $queue.Add_CellDoubleClick({
+        if ($_.RowIndex -ge 0 -and $state.result.folder) { Show-LibraryTab 0; [void]$reviewGrid.Focus() }
+    })
+    $queue.Add_KeyDown({
+        if ($_.KeyCode -eq 'Enter' -and $state.result.folder) {
+            $_.SuppressKeyPress=$true
+            Show-LibraryTab 0
+            [void]$reviewGrid.Focus()
+        }
+    })
+
+    $dialog.ResumeLayout()
+    function Resize-Studio {
+        $scale = $dialog.DeviceDpi / 96.0
+        $collapsed = !$state.result.folder -and $state.tab -lt 2
+        $split = if ($collapsed) { $dialog.ClientSize.Height-[int](106*$scale) }
+            else { [int](492*$scale + 0.44 * ($dialog.ClientSize.Height-792*$scale)) }
+        $pages[0].Visible = !$collapsed -and $state.tab -eq 0
+        $pages[1].Visible = !$collapsed -and $state.tab -eq 1
+        $nav[0].Enabled = $nav[1].Enabled = [bool]$state.result.folder
+        $reload.Visible = !$collapsed -and $state.tab -lt 2
+        $publish.Visible = $save.Visible = $resultButton.Visible = !$collapsed
+        $editHint.TextAlign = if ($collapsed) { 'MiddleLeft' } else { 'MiddleCenter' }
+        if ($collapsed) {
+            $editHint.Left=$filmButton.Right+14
+            $editHint.Width=$dialog.ClientSize.Width-$editHint.Left-20
+            $editHint.Text=if ($state.result.error) { $state.result.error }
+                elseif ($state.result.phase -eq 'Vorhandene deutsche Spur') { 'Deutsche Untertitel vorhanden. Dieser Film wird übersprungen.' }
+                else { 'Wähle einen fertigen Film für die Prüfung.     Strg+F   Suchen' }
+        } else {
+            $editHint.Left=$resultButton.Right+9
+            $editHint.Width=$save.Left-$editHint.Left-9
+        }
+        $queue.Height = [Math]::Max(98,$split-$queue.Top-12)
+        $emptyQueue.Height = [math]::Max(30,$queue.Height-48)
+        foreach ($b in $nav + @($reload)) { $b.Top=$split }
+        foreach ($page in $pages) {
+            $page.Top=$split+[int](40*$scale)
+            $page.Height=[Math]::Max(90,$dialog.ClientSize.Height-$page.Top-[int](61*$scale))
+        }
+    }
+    $state.layoutReady=$true
+    Resize-Studio
+    $dialog.Add_ClientSizeChanged({ Resize-Studio })
+    $dialog.Add_Shown({ Resize-Studio; if ($queue.RowCount) { [void]$queue.Focus() } else { [void]$browse.Focus() }; if ($state.animate) { $motion.Start() } })
+
     $phaseLabels = @{
         'Wartet' = 'Wartet'
         'Fehler' = 'Film nicht abgeschlossen'
@@ -322,6 +676,14 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         'Ergebnis speichern' = 4
     }
 
+    function Show-StudioError([string]$message) {
+        Set-StudioMode failed 'AKTION NÖTIG'
+        $status.Text = 'Aktion fehlgeschlagen'
+        $detail.Text=$message
+        $tips.SetToolTip($detail,$message)
+        $history.AppendText([Environment]::NewLine+$message)
+    }
+
     function Read-LibraryJson([string]$path) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return }
         $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
@@ -344,12 +706,16 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
     }
 
     function Update-LibraryButtons {
-        $busy = [bool]$state.worker -or (!$Verify -and (Get-LibraryQueueOwner))
+        $busy = [bool]$state.worker -or $state.liveOwner -or (!$Verify -and (Get-LibraryQueueOwner))
         $drive.Enabled = !$busy
         $changeMode.Enabled = $browse.Enabled = !$busy
         $restore.Enabled = !$busy -and [IO.File]::Exists($autoStatus)
+        $updated.Visible = $state.auto -and $busy -and [bool]$state.modified
+        Show-StudioSteps
         $preview.Enabled = $autoStart.Enabled = !$busy -and [bool]$source.Text
         $canStart = $autoStart.Enabled -and (!$state.result.folder -or $state.preview -or $state.resume)
+        $browse.BackColor=if (!$busy -and !$source.Text) { $accentColor } else { $panelColor }
+        $browse.ForeColor=if (!$busy -and !$source.Text) { $dialog.BackColor } else { $dialog.ForeColor }
         $autoStart.BackColor = if ($canStart) { $accentColor } else { $panelColor }
         $autoStart.ForeColor = if ($canStart) { $dialog.BackColor } else { $dialog.ForeColor }
         $start.Enabled = [bool]$drive.SelectedItem -and !$busy
@@ -372,7 +738,8 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             elseif ($state.saved) { 'Arbeitskopie gespeichert' }
             elseif ($state.result.folder -and $busy) { 'Freigabe nach Ende des Laufs' }
             else { '' }
-        $editHint.ForeColor = if ($state.dirty) { $amber } else { $muted }
+        $editHint.ForeColor = if ($state.dirty) { $amber } elseif ($state.result.error) { $warning } else { $muted }
+        Resize-Studio
     }
 
     function Start-LibraryWorker([string]$mode, [string[]]$arguments) {
@@ -386,8 +753,9 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $info.Environment['JFS_PWSH'] = Join-Path $PSHOME 'pwsh.exe'
         $command = if ($mode -in 'auto','preview') { @($autoScript, 'run') } else { @($scriptFile, $mode) }
         foreach ($argument in ($command + $arguments)) { $info.ArgumentList.Add($argument) }
-        $state.mode = $mode
         $state.worker = [Diagnostics.Process]::Start($info)
+        $state.mode = $mode
+        Set-StudioMode preflight 'VORBEREITUNG'
         $state.stdout = $state.worker.StandardOutput.ReadToEndAsync()
         $state.stderr = $state.worker.StandardError.ReadToEndAsync()
         $start.Enabled = $false
@@ -694,6 +1062,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $draft.Enabled = [bool]$folder
         $draft.ReadOnly = [bool]$state.preview -or $item.phase -eq 'Eingespielt'
         Update-LibraryButtons
+        if (!$folder -and $state.tab -eq 1) { Show-LibraryTab 0 }
         if ($key -ceq $state.key) { return }
         $reviewHint.Text = if ($item.error) { $item.error }
             elseif ($item.phase -eq 'Vorhandene deutsche Spur') { 'Für diesen Film liegt schon eine deutsche Spur vor.' }
@@ -756,6 +1125,76 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         }
     }
 
+    function Show-StudioSnapshot($snapshot,$activeFilm,[bool]$interrupted) {
+        $age = if ($state.modified) { ([datetime]::UtcNow - $state.modified).TotalSeconds } else { 0 }
+        $key = Resolve-StudioState $snapshot ([bool]$state.preview) $interrupted $state.problems $state.total $state.finished $state.reviews $age
+        $state.lastSnapshot = $snapshot
+        $state.lastFilm = $activeFilm
+        $updated.Text=if ($state.modified) { 'Stand   '+$state.modified.ToLocalTime().ToString('HH:mm:ss') } else { '' }
+                $open = [math]::Max(0,$state.total-$state.finished-$state.filmErrors)
+        $totalText.Text = "$($state.finished) von $($state.total) erledigt"
+        $caption.Text = 'GESAMTFORTSCHRITT'
+        $counts.Text = "$($state.reviews) zur Prüfung   ·   $($state.skipped) übersprungen   ·   $($state.errors) Fehler"
+        $counts.ForeColor = if ($state.errors) { $warning } else { $muted }
+        $tips.SetToolTip($counts,"$($state.finished) / $($state.total) erledigt · $open offen · $($state.errors) Fehler")
+        $status.ForeColor = $dialog.ForeColor
+        $title = $null
+        $hint = $null
+        $path = ''
+        $pct = -1
+        $label = switch ($key) {
+            'active' {
+                if ($activeFilm.path) {
+                    $path = $activeFilm.path
+                    $pct = [int]$activeFilm.percent
+                    $title = [IO.Path]::GetFileNameWithoutExtension($path) -replace '(?i)\s+(German|Deutsch|DL|BDRip|BluRay|1080p|720p)\b.*$',''
+                    $hint = "$($phaseLabels[$activeFilm.phase])    ·    $open Filme offen"
+                    'AKTUELLER FILM'
+                } else { $title='Nächsten Film vorbereiten'; $hint='Die Warteschlange läuft automatisch weiter.'; 'IN ARBEIT' }
+            }
+            'scan' { $title='Filme suchen'; $hint="$($snapshot.scannedFolders) Ordner durchsucht"; $totalText.Text="$($state.total) gefunden"; 'SUCHE' }
+            'preflight' { $title='Werkzeuge prüfen'; $hint='Whisper und Übersetzung werden vorbereitet.'; 'VORBEREITUNG' }
+            'preview' { $title="$($state.total) Filme gefunden"; $hint='Nur gezählt. Starte die Automatik für die Analyse.'; $totalText.Text='Vorschau'; 'VORSCHAU' }
+            'stopping' { $title='Anhalten angefordert'; $hint='Warte auf den letzten gespeicherten Abschnitt.'; 'PAUSE ANGEFORDERT' }
+            'stale' {
+                $title='Kein neuer Fortschritt'
+                $hint="Seit $([math]::Floor($age/60)) Min. kein neuer Status. Prozess vorhanden. Verlauf prüfen."
+                'RÜCKMELDUNG AUSSTEHEND'
+            }
+            'interrupted' {
+                $title="Lauf unterbrochen · $open offen"
+                $hint='Mit „Fortsetzen“ werden gespeicherte Abschnitte wiederverwendet.'
+                $state.resume = $true
+                if ($state.auto) { $autoStart.Text='Fortsetzen' } else { $start.Text='Fortsetzen' }
+                'UNTERBROCHEN'
+            }
+            'paused' { $title='Angehalten'; $hint="$open offen. Fortsetzen nutzt die gespeicherten Abschnitte."; 'PAUSE' }
+            'failed' {
+                if ($snapshot.error -and $open) {
+                    $title="Lauf unterbrochen · $open offen"
+                    $hint= if ($snapshot.error -like 'Status passt nicht*') { 'Fortsetzen prüft den Ordner erneut und nutzt gespeicherte Ergebnisse.' } else { $snapshot.error }
+                } else {
+                    $title="Lauf mit Fehlern beendet"
+                    $hint= if ($snapshot.error) { $snapshot.error } elseif ($state.filmErrors) {
+                        $problem = $snapshot.items | Where-Object error | Select-Object -First 1
+                        if ($problem) { [IO.Path]::GetFileNameWithoutExtension($problem.path)+'  ·  '+$problem.error }
+                        else { 'Betroffene Filme über „Fehler öffnen“ ansehen und erneut versuchen.' }
+                    } else { 'Details zu nicht lesbaren Ordnern im Verlauf.' }
+                }
+                'AKTION NÖTIG'
+            }
+            'empty' { $title='Keine Filme gefunden'; $hint='Prüfe den gewählten Ordner und die Dateiformate.'; 'LEER' }
+            'review' { $title='Bereit zur Prüfung'; $hint='Prüfe die Entwürfe. Erst deine Freigabe schreibt Untertitel zum Film.'; 'LAUF BEENDET' }
+            'done' { $title='Lauf abgeschlossen'; $hint='Alle Filme sind bearbeitet oder übersprungen.'; 'FERTIG' }
+        }
+        if ($state.scanErrors) { $hint += " · $($state.scanErrors) Scanfehler im Verlauf" }
+        Set-StudioMode $key $label $path $pct
+        $status.Text = $title
+        $detail.Text = $hint
+        $tips.SetToolTip($status, $(if ($path) { $path } else { $title }))
+        $tips.SetToolTip($detail,$hint)
+    }
+
     function Show-QueueSnapshot([switch]$Force) {
         if ($state.preview) {
             if (!$Force) { return }
@@ -765,7 +1204,12 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             $modified = (Get-Item -LiteralPath $state.status).LastWriteTimeUtc
             # A worker can disappear without ever writing a final snapshot.
             if (!$Force -and $modified -eq $state.modified -and
-                (!$state.liveOwner -or $state.liveOwner -eq (Get-LiveOwner $state.ownerFile))) { return }
+                (!$state.liveOwner -or $state.liveOwner -eq (Get-LiveOwner $state.ownerFile))) {
+                if ($state.liveOwner -and $state.lastSnapshot -and ([datetime]::UtcNow-$modified).TotalSeconds -ge 300) {
+                    Show-StudioSnapshot $state.lastSnapshot $state.lastFilm $false
+                }
+                return
+            }
             $snapshot = Read-LibraryJson $state.status
             if ($state.auto -and $snapshot.root -and $snapshot.root.TrimEnd('\') -ne $source.Text.TrimEnd('\')) { return }
             $state.modified = $modified
@@ -778,12 +1222,12 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         if (!$state.worker) { $stop.Enabled = [bool]$state.runId -and !$snapshot.stopRequested }
         # Repaint only the active row between film transitions in a large library.
         $current = $snapshot.current
-        $signature = "$($snapshot.completed)|$($snapshot.failed)|$($snapshot.skipped)|$($snapshot.issueCount)|$($current.path)|$($current.phase)|$interrupted|$($snapshot.stopRequested)"
-        if (!$Force -and $snapshot.running -and $current.path -and $state.signature -eq $signature) {
-            if ($state.activeRow) { $state.activeRow.Cells[2].Value = $current.percent }
+        $signature = "$($snapshot.runId)|$($snapshot.total)|$($snapshot.completed)|$($snapshot.failed)|$($snapshot.skipped)|$($snapshot.issueCount)|$($current.path)|$($current.phase)|$interrupted|$($snapshot.stopRequested)"
+        if (!$Force -and !$interrupted -and $snapshot.running -and $current.path -and $state.signature -eq $signature) {
+            if ($state.activeRow) { $state.activeRow.Cells[2].Value = $current.percent; $state.activeRow.Tag.percent = $current.percent }
             $finished = $state.finished
             Set-ProgressValue (($finished * 100 + $current.percent) / [math]::Max(1,[int]$snapshot.total))
-            $detail.Text = "$([IO.Path]::GetFileNameWithoutExtension($current.path)) · $($current.percent) % · $finished von $($snapshot.total) erledigt"
+            Show-StudioSnapshot $snapshot $current $interrupted
             return
         }
         $state.signature = $signature
@@ -823,13 +1267,18 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 $row.Tag = $item
                 $rows.Add($row)
                 $row.Cells[0].ToolTipText = $item.path
+                if ($item.phase -eq 'Zur Prüfung' -and !$hint) {
+                    $row.Cells[5].Value = if ($item.drafts) { "$($item.drafts) im Entwurf" } else { 'Kein Vorschlag' }
+                }
                 $cell = $row.Cells[1]
                 $cell.Style.ForeColor = $cell.Style.SelectionForeColor = switch ($item.phase) {
-                    'Zur Prüfung' { $accentColor }
+                    'Zur Prüfung' { $sea }
                     'Prüfung nötig' { $warning }
                     'Fehler' { $warning }
                     'Unterbrochen' { $amber }
-                    'Wartet' { $muted }
+                    'Wartet' { $disabledInk }
+                    'Vorhandene deutsche Spur' { $muted }
+                    { $workSteps.ContainsKey([string]$_) } { $lilac }
                     default { $dialog.ForeColor }
                 }
                 if ($item.path -eq $snapshot.current.path) { $state.activeRow = $row }
@@ -866,88 +1315,38 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             }
         }
         $state.finished = $complete
+        $state.reviews = $reviewCount
+        $state.skipped = $skipCount + $intentional
+        $state.filmErrors = $filmErrors
         $total = @($snapshot.items).Count
         $nextReview.Visible = $reviewCount -gt 0
         $scanErrors = [Math]::Max([int]$snapshot.issueCount, [int]$snapshot.issues.Count)
         $errorCount = $filmErrors + $scanErrors
         $hasProblems = [bool]$snapshot.error -or $errorCount -gt 0
-        $counts.Text = "$complete / $total erledigt   ·   $reviewCount zur Prüfung   ·   $errorCount Fehler"
-        $counts.ForeColor = if ($hasProblems) { $amber } else { $accentColor }
+        $state.total=$total
+        $state.problems=$hasProblems
+        $state.errors=$errorCount
+        $state.scanErrors=$scanErrors
         $counts.Cursor = if ($filmErrors) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
-        $tips.SetToolTip($counts, $(if ($filmErrors) { 'Klicken, um zwischen Problemen und allen Filmen zu wechseln.' } else { $counts.Text }))
         Set-ProgressValue ((100 * $complete + ($active.percent | Measure-Object -Sum).Sum) / [math]::Max(1,$total))
+        if ($state.preview -or $snapshot.phase -eq 'Suche') { Set-ProgressValue 0 }
         $state.resume = [bool]$snapshot.stopped -or $interrupted -or (!$snapshot.running -and $hasProblems -and !$state.preview)
         $start.Text = if ($state.resume) { 'Fortsetzen' } else { 'Untertitel vorbereiten' }
-        $status.Text = if ($snapshot.stopped) { 'Angehalten' }
-            elseif ($active.Count) { $phaseLabels[$active[0].phase] }
-            elseif ($snapshot.running) { 'Lokale Werkzeuge starten…' }
-            elseif ($hasProblems) { 'Lauf mit Fehlern beendet' }
-            elseif ($reviewCount) { 'Filme zur Prüfung bereit' }
-            else { 'Lauf abgeschlossen' }
-        $detail.Text = if ($snapshot.stopped) { "$complete von $total Filmen bearbeitet. Beim nächsten Start geht es mit den gespeicherten Abschnitten weiter." }
-            elseif ($active.Count) { "$([IO.Path]::GetFileNameWithoutExtension($active[0].path)) · $($active[0].percent) % · $complete von $total Filmen bearbeitet" }
-            elseif ($snapshot.running) { "$total Filme in der Warteschlange. Die Arbeitsschritte erscheinen unten im Verlauf." }
-            elseif ($snapshot.error) { $snapshot.error }
-            elseif ($filmErrors) { '{0} Filmfehler · Im Filter „Probleme“ findest du die betroffenen Filme. Mit „Fortsetzen“ erneut versuchen.' -f $filmErrors }
-            elseif ($scanErrors) { 'Nicht alle Ordner waren lesbar.' }
-            elseif ($reviewCount) { 'Original und Übersetzung vergleichen. Unklare Stellen gegenhören und den Entwurf vor der Freigabe prüfen.' }
-            else { "$skipCount mit vorhandener Spur · $intentional übersprungen · $errorCount mit Fehlern" }
-        $phase = if ($state.preview) { 0 }
-            elseif ($active.Count) { $workSteps[$active[0].phase] }
-            elseif (!$snapshot.running -and $reviewCount) { 5 }
-            elseif (!$state.preview -and !$snapshot.running -and $total) { -1 } else { 0 }
-        Set-Phase $phase
+        $open = [math]::Max(0, $total - $complete - $filmErrors)
+        $autoStart.Text = if ($state.resume -and !$open -and $filmErrors -and !$snapshot.stopped) { 'Erneut versuchen' }
+            elseif ($state.resume) { 'Fortsetzen' } else { 'Automatik starten' }
+        if ($snapshot.stopRequested -or $interrupted -or !$snapshot.running) { $stop.Enabled = $false }
+        Show-StudioSnapshot $snapshot ($active | Select-Object -First 1) $interrupted
         if ($state.auto) {
-            $resume = $state.resume
-            $open = [math]::Max(0, $total - $complete - $filmErrors)
-            $autoStart.Text = if ($resume -and !$open -and $filmErrors -and !$snapshot.stopped) { 'Erneut versuchen' }
-                elseif ($resume) { 'Fortsetzen' } else { 'Automatik starten' }
-            if ($state.preview) {
-                $status.Text = if ($total -eq 1) { 'Vorschau · 1 Film gefunden' } else { "Vorschau · $total Filme gefunden" }
-                $detail.Text = 'Noch keine Verarbeitung. Mit „Automatik starten“ werden Tonspuren ausgewertet und Entwürfe erstellt.'
-                Set-ProgressValue 0
-                $counts.Text = "$total gefunden   ·   $skipCount mit Spur   ·   $errorCount Fehler"
-            } elseif ($snapshot.running -and $resume) {
-                $status.Text = 'Letzter Lauf wurde unterbrochen'
-                $detail.Text = 'Mit „Fortsetzen“ werden gespeicherte Abschnitte wiederverwendet.'
-            } elseif ($snapshot.running -and $snapshot.stopRequested) {
-                $status.Text = 'Anhalten angefordert'
-                $stop.Enabled = $false
-            } elseif ($snapshot.running -and $snapshot.phase -eq 'Suche') {
-                $status.Text = 'Filmordner durchsuchen…'
-                $detail.Text = "$([int]$snapshot.scannedFolders) Ordner durchsucht · $total Filme gefunden"
-                $counts.Text = 'Suche läuft'
-                Set-ProgressValue 0
-            } elseif ($snapshot.running -and !$active.Count) {
-                $status.Text = 'Verarbeitung vorbereiten…'
-            } elseif (!$snapshot.running -and $snapshot.error -like 'Status passt nicht zur aktiven Warteschlange*') {
-                $status.Text = "Lauf unterbrochen · $open offen · $filmErrors fehlgeschlagen"
-                $detail.Text = '„Fortsetzen“ prüft den gewählten Ordner erneut. Gespeicherte Abschnitte bleiben erhalten. Fehlerhafte Filme kommen zuletzt.'
-            } elseif (!$snapshot.running -and $open -and $snapshot.error) {
-                $status.Text = "Verarbeitung gestoppt · $open Filme offen"
-                $detail.Text = $snapshot.error
-            } elseif (!$snapshot.running -and $filmErrors -and !$snapshot.stopped) {
-                $status.Text = "Durchlauf beendet · $complete erledigt · $filmErrors Fehler"
-                $detail.Text = '„Probleme“ zeigt die betroffenen Filme. „Erneut versuchen“ prüft den Ordner und verwendet fertige Ergebnisse weiter.'
-            } elseif (!$snapshot.running -and $snapshot.error) {
-                $status.Text = 'Ordner und Verarbeitung prüfen'
-                $detail.Text = $snapshot.error
-            } elseif (!$snapshot.running -and !$snapshot.stopped -and !$total -and !$hasProblems) {
-                $status.Text = 'Keine passenden Filmdateien gefunden'
+            $lines=@($status.Text,$detail.Text,$snapshot.error)
+            if (!$state.preview -and $state.status -eq $autoStatus) {
+                $activity = Join-Path (Split-Path $autoStatus) 'batch-status.json.activity.log'
+                if ([IO.File]::Exists($activity)) { $lines+=@(Get-Content -LiteralPath $activity -Encoding utf8 -Tail 30 -ErrorAction SilentlyContinue) }
             }
-            $history.Text = (@($status.Text, $detail.Text, $snapshot.error) + @($snapshot.issues | ForEach-Object { "$($_.path) · $($_.error)" })) -join [Environment]::NewLine
-            if ($scanErrors) { $detail.Text += " · $scanErrors Scanfehler im Verlauf" }
-        } else {
-            if ($interrupted) {
-                $status.Text = 'Letzter Lauf wurde unterbrochen'
-                $detail.Text = 'Beim Fortsetzen werden gespeicherte Abschnitte wiederverwendet.'
-                $start.Text = 'Fortsetzen'
-            }
-            Show-Activity
-        }
-        if ($hasProblems -or $interrupted -or $snapshot.stopped) { $status.ForeColor = $amber }
-        else { $status.ForeColor = $dialog.ForeColor }
-        $tips.SetToolTip($detail, $detail.Text)
+            $lines+=@($snapshot.issues | ForEach-Object { "$($_.path) · $($_.error)" })
+            $lines+=@($snapshot.items | Where-Object error | ForEach-Object { "$([IO.Path]::GetFileName($_.path)) · $($_.error)" })
+            $history.Text=($lines | Where-Object {$_}) -join [Environment]::NewLine
+        } else { Show-Activity }
         if ($state.tab -eq 3) { Show-DriveTotals }
         Update-LibraryButtons
     }
@@ -1018,6 +1417,11 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $state.preview = $null
         $state.modified = $null
         $state.signature = ''
+        $state.lastSnapshot=$state.lastFilm=$null
+        $caption.Text='BIBLIOTHEK'
+        $state.filmErrors=0
+        $totalText.Text='Keine Filme geladen'
+        Set-StudioMode idle 'BEREIT'
         $state.runId = $null
         $state.liveOwner = 0
         $state.resume = $false
@@ -1038,10 +1442,9 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         $autoStart.Text = 'Automatik starten'
         $browse.BackColor = if ($source.Text) { $panelColor } else { $accentColor }
         $browse.ForeColor = if ($source.Text) { $dialog.ForeColor } else { $dialog.BackColor }
-        $status.Text = if ($source.Text) { 'Bereit zum Start' } else { 'Wähle ein Laufwerk oder einen Filmordner' }
-        $detail.Text = '„Nur Filme zählen“ zeigt eine Vorschau. Die Automatik erstellt Entwürfe für die gefundenen Filme inklusive Unterordnern.'
+        $status.Text = if ($source.Text) { 'Bereit zum Start' } else { 'Filmordner auswählen' }
+        $detail.Text = 'Unterordner sind enthalten. Erst die Freigabe speichert Untertitel beim Film.'
         $history.Text = 'Nach dem Start erscheinen hier der aktuelle Stand und mögliche Hinweise.'
-        Set-Phase 0
         Update-LibraryButtons
     }
 
@@ -1064,14 +1467,13 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         foreach ($control in $driveCaption,$drive,$start,$pick,$skipFilm) { $control.Visible = !$automatic }
         Reset-AutomaticView
         if ($automatic) {
-            $heading.Text = 'Automatik'
-            $changeMode.Text = 'Jellyfin-Auswahl…'
-            $intro.Text = 'Einzelne Filmfehler halten den Lauf nicht auf. Untertitel werden erst nach deiner Freigabe neben dem Film gespeichert.'
+            $intro.Text = 'SMAIRYS    /    AUTOMATIK'
+            $changeMode.Text = 'Jellyfin-Auswahl'
             if (!$Verify -and [IO.File]::Exists($autoStatus)) { Restore-AutomaticView }
         } else {
-            $heading.Text = 'Jellyfin-Auswahl'
+            $intro.Text = 'SMAIRYS    /    JELLYFIN'
             $changeMode.Text = 'Zur Automatik'
-            $intro.Text = 'Alle Jellyfin-Filme eines Laufwerks oder einzelne Titel vorbereiten. Die Freigabe bleibt bei dir.'
+
             if ($drive.SelectedItem) { Show-SelectedDrive }
             else {
                 $status.Text = 'Keine Jellyfin-Filmordner erkannt'
@@ -1102,7 +1504,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             if ($LASTEXITCODE -ne 0) { throw 'Der angezeigte Lauf ist nicht mehr aktiv.' }
             $state.stopPending = $false
             $stop.Enabled = $false
-            $status.Text = 'Anhalten angefordert'
+            Set-StudioMode stopping 'PAUSE ANGEFORDERT'; $status.Text = 'Anhalten angefordert'; $detail.Text='Warte auf den letzten gespeicherten Abschnitt.'
             return
         }
         if (!$state.worker) { return }
@@ -1110,18 +1512,18 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             # Never signal a different window's worker when two starts race.
             # Wait for the worker's own run ID. A late stop marker could reach a successor.
             $state.stopPending = $true
-            $status.Text = 'Anhalten angefordert'
+            Set-StudioMode stopping 'PAUSE ANGEFORDERT'; $status.Text = 'Anhalten angefordert'
             return
         }
         [IO.File]::WriteAllText("$($state.status).stop", '')
         $state.stopPending = $false
         $stop.Enabled = $false
-        $status.Text = 'Anhalten angefordert'
+        Set-StudioMode stopping 'PAUSE ANGEFORDERT'; $status.Text = 'Anhalten angefordert'
         $detail.Text = 'Fertige Abschnitte bleiben gespeichert. Eine laufende Übersetzung wird noch abgeschlossen.'
     }
 
-    $changeMode.Add_Click({ try { Switch-Mode (!$state.auto) } catch { $status.Text = $_.Exception.Message } })
-    $restore.Add_Click({ try { Restore-AutomaticView } catch { $status.Text = $_.Exception.Message } })
+    $changeMode.Add_Click({ try { Switch-Mode (!$state.auto) } catch { Show-StudioError $_.Exception.Message } })
+    $restore.Add_Click({ try { Restore-AutomaticView } catch { Show-StudioError $_.Exception.Message } })
     $browse.Add_Click({
         $chooser = [Windows.Forms.FolderBrowserDialog]::new()
         $chooser.Description = 'Laufwerk oder Filmordner einschließlich Unterordnern wählen'
@@ -1132,11 +1534,11 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 Reset-AutomaticView
                 Show-DriveTotals
             }
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
         finally { $chooser.Dispose() }
     })
-    $preview.Add_Click({ try { Start-Automatic $true } catch { $status.Text = $_.Exception.Message } })
-    $autoStart.Add_Click({ try { Start-Automatic $false } catch { $status.Text = $_.Exception.Message } })
+    $preview.Add_Click({ try { Start-Automatic $true } catch { Show-StudioError $_.Exception.Message } })
+    $autoStart.Add_Click({ try { Start-Automatic $false } catch { Show-StudioError $_.Exception.Message } })
 
     $draft.Add_TextChanged({
         if ($state.loading) { return }
@@ -1148,14 +1550,14 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         try {
             if ($state.dirty) { Save-CurrentDraft }
             Select-Review
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
     })
     $filter.Add_SelectedIndexChanged({ Show-ReviewRows })
     function Refresh-QueueFilter {
         try {
             if ($state.dirty) { Save-CurrentDraft }
             Show-QueueSnapshot -Force
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
     }
     $queueFilter.Add_SelectedIndexChanged({ Refresh-QueueFilter })
     function Toggle-FilmProblems {
@@ -1164,7 +1566,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             if ($state.dirty) { Save-CurrentDraft }
             $search.Clear()
             $queueFilter.SelectedIndex = if ($queueFilter.SelectedIndex -eq 2) { 0 } else { 2 }
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
     }
     $counts.Add_Click({ Toggle-FilmProblems })
     $searchDelay = [Windows.Forms.Timer]::new()
@@ -1242,7 +1644,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             } else {
                 Start-LibraryAnalysis $null
             }
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
     })
     $workbench.Add_Click({
         try {
@@ -1264,12 +1666,12 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
     })
     $pick.Add_Click({
         try { $status.Text = 'Filmordner lesen…'; Start-LibraryWorker inventory @([string]$drive.SelectedItem) }
-        catch { $status.Text = $_.Exception.Message }
+        catch { Show-StudioError $_.Exception.Message }
     })
-    $stop.Add_Click({ try { Request-LibraryStop } catch { $status.Text = $_.Exception.Message } })
-    $filmButton.Add_Click({ try { Invoke-Item -LiteralPath $state.result.path } catch { $status.Text = $_.Exception.Message } })
+    $stop.Add_Click({ try { Request-LibraryStop } catch { Show-StudioError $_.Exception.Message } })
+    $filmButton.Add_Click({ try { Invoke-Item -LiteralPath $state.result.path } catch { Show-StudioError $_.Exception.Message } })
     $resultButton.Add_Click({ Invoke-Item -LiteralPath $state.result.folder })
-    $save.Add_Click({ try { Save-CurrentDraft } catch { $status.Text = $_.Exception.Message } })
+    $save.Add_Click({ try { Save-CurrentDraft } catch { Show-StudioError $_.Exception.Message } })
     function Reload-CurrentDraft {
         $state.dirty = $false
         $state.key = ''
@@ -1284,7 +1686,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 if ($answer -ne 'OK') { return }
             }
             Reload-CurrentDraft
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
     })
     function Get-CsvText([string]$text) {
         if ($text -match '^\s*[=+@-]') { return "'" + $text }
@@ -1318,7 +1720,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 }
                 $status.Text = 'Statistik exportiert.'
             }
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
         finally { $saveDialog.Dispose() }
     })
     $publish.Add_Click({
@@ -1340,7 +1742,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             Write-EditorialApproval
             $status.Text = 'Untertitel validieren und einspielen…'
             Start-LibraryWorker publish @($state.result.folder)
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Show-StudioError $_.Exception.Message }
     })
 
     function Show-SelectedDrive {
@@ -1367,7 +1769,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             Show-Activity
         }
     }
-    $drive.Add_SelectedIndexChanged({ try { Show-SelectedDrive } catch { $status.Text = $_.Exception.Message } })
+    $drive.Add_SelectedIndexChanged({ try { Show-SelectedDrive } catch { Show-StudioError $_.Exception.Message } })
 
     $timer = [Windows.Forms.Timer]::new()
     $timer.Interval = 900
@@ -1375,7 +1777,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         try {
             if ($state.stopPending -and $state.worker -and !$state.worker.HasExited) { Request-LibraryStop }
             if (!$state.worker -or (!$state.worker.HasExited -and $state.mode -in 'drive','analyze','auto')) {
-                try { Show-QueueSnapshot } catch { $status.Text = $_.Exception.Message }
+                try { Show-QueueSnapshot } catch { Show-StudioError $_.Exception.Message }
             }
             Update-LibraryButtons
             if (!$state.worker -or !$state.worker.HasExited) { return }
@@ -1394,6 +1796,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             $stop.Enabled = $false
             Select-Review
             if ($state.closeAfterStop) { $dialog.Close(); return }
+            if ($mode -notin 'drive','analyze','auto') { Set-StudioMode idle 'BEREIT' }
             if ($mode -eq 'preview' -and $code -eq 0) {
                 $state.preview = $output | ConvertFrom-Json -AsHashtable
                 Show-QueueSnapshot -Force
@@ -1402,7 +1805,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 if ($code -ne 0 -and $errors.Trim()) {
                     $lastError = ($errors.Trim() -split '\r?\n')[-1]
                     if (!$state.resume -or !$history.Text.Contains($lastError)) {
-                        $status.Text = 'Automatik konnte nicht weiterarbeiten'
+                        Set-StudioMode failed 'AKTION NÖTIG'; $status.Text = 'Automatik konnte nicht weiterarbeiten'
                         $detail.Text = $lastError
                     }
                     $history.Text += [Environment]::NewLine + $errors
@@ -1417,13 +1820,14 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
                 Choose-Inventory @($output | ConvertFrom-Json -AsHashtable)
             } elseif ($mode -eq 'publish' -and $code -eq 0) {
                 Show-QueueSnapshot -Force
-                $status.Text = 'Untertitel für Jellyfin freigegeben'
+                Set-StudioMode done 'FREIGEGEBEN'; $status.Text = 'Untertitel für Jellyfin freigegeben'
                 $detail.Text = 'Aktualisiere die Bibliothek in Jellyfin und prüfe die Spur im Player.'
             } elseif ($code -ne 0 -and (!$state.status -or !(Test-Path -LiteralPath $state.status) -or $mode -notin 'drive','analyze')) {
-                $status.Text = 'Arbeitsschritt konnte nicht abgeschlossen werden'
+                Set-StudioMode failed 'AKTION NÖTIG'; $status.Text = 'Arbeitsschritt konnte nicht abgeschlossen werden'
                 $detail.Text = (($errors -split '\r?\n' | Where-Object { $_ }) | Select-Object -Last 1)
             } else { Show-QueueSnapshot -Force }
-        } catch { $status.Text = $_.Exception.Message }
+            Update-LibraryButtons
+        } catch { Show-StudioError $_.Exception.Message }
     })
 
     $dialog.Add_FormClosing({
@@ -1450,7 +1854,7 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
             $default = $letters | Where-Object { $_ -ne $env:SystemDrive } | Select-Object -First 1
             if ($default) { $drive.SelectedItem = $default } else { $drive.SelectedIndex = 0 }
         } else { $status.Text = 'Keine lokalen Jellyfin-Filmlaufwerke gefunden.' }
-        try { Switch-Mode $true } catch { $status.Text = $_.Exception.Message }
+        try { Switch-Mode $true } catch { Show-StudioError $_.Exception.Message }
         Show-DriveTotals
         Update-LibraryButtons
         if ($Verify) {
@@ -1482,5 +1886,5 @@ function Show-WhisperLibrary($owner, [switch]$Verify, [string]$VerifyStatus, [sc
         }
         $timer.Start()
         [void]$dialog.ShowDialog($owner)
-    } finally { $timer.Dispose(); $searchDelay.Dispose(); $tips.Dispose(); $dialog.Dispose(); $strong.Dispose() }
+    } finally { $motion.Dispose(); $small.Dispose(); $big.Dispose(); $timer.Dispose(); $searchDelay.Dispose(); $tips.Dispose(); $dialog.Dispose(); $strong.Dispose() }
 }

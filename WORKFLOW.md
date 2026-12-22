@@ -6,7 +6,7 @@
 
 ## Einen Ordner automatisch vorbereiten
 
-1. Wähle in **Automatik** mit **Ordner wählen…** den kleinsten passenden Ordner. Der Suchlauf erfasst auch Unterordner. **Nur Filme zählen** öffnet eine schreibgeschützte Vorschau. Darin kannst du weder Entwürfe bearbeiten noch Untertitel freigeben.
+1. Wähle in **Automatik** mit **Ordner wählen** den kleinsten passenden Ordner. Der Suchlauf erfasst auch Unterordner. **Filme zählen** öffnet eine schreibgeschützte Vorschau. Darin kannst du weder Entwürfe bearbeiten noch Untertitel freigeben.
 2. Prüfe, ob der angezeigte Pfad stimmt. **Automatik starten** beginnt die Analyse der ausstehenden Filme. Der Monitor zeigt den aktuellen Schritt und die Filmliste.
 3. Nutze **Anhalten**, falls du den Rechner anderweitig brauchst. Warte, bis der Monitor die Pause bestätigt. Ein laufender Verarbeitungsschritt kann noch Zeit benötigen.
 4. Nach einem Neustart zeigt **Letzten Lauf anzeigen** den gespeicherten Stand. Kontrolliere den Ordner und wähle **Fortsetzen**. Die Anwendung prüft die Filmdateien erneut und nutzt passende Zwischenergebnisse.
