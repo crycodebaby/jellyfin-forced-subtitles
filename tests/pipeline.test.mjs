@@ -36,11 +36,22 @@ const missing = required.find(file => !existsSync(file));
 
 // Keep the GPU, FFmpeg and SRT validator real. Never send test audio or text to a running Ollama.
 function fakeOllama() {
+    let unlock;
     globalThis.fetch = async (url, options) => {
         if (url === 'http://127.0.0.1:11434/api/tags') {
+            if (process.env.JFS_TEST_FAILURE === 'reader') {
+                const { openSync, closeSync } = await import('node:fs');
+                const reader = openSync('status.json', 'r');
+                unlock = () => closeSync(reader);
+            }
             return Response.json({ models: [{ name: process.env.JFS_TRANSLATION_MODEL }] });
         }
         if (url !== 'http://127.0.0.1:11434/api/chat') throw new Error('Unexpected request ' + url);
+        if (unlock) {
+            unlock();
+            unlock = undefined;
+            return new Response(null, { status: 503 });
+        }
         if (process.env.JFS_TEST_FAILURE === '503') return new Response(null, { status: 503 });
         const cues = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
         const rows = cues.map(({ id, de }) => de ? {id, verdict:'ok'} : ({ id, status: 'foreign', de: 'Meine amerikanischen Mitbürger.' }));
@@ -88,6 +99,7 @@ test('real Vulkan audio → interrupted translation → cached retry → review 
     writeFileSync(join(dir, 'input.json'), JSON.stringify([{ path: film, skipExisting: true }]));
 
     assert.match(execute(process.execPath, analyze, 1, '503'), /503/);
+    assert.equal(status().items[0].retryCount, 2);
     assert.equal(status().running, false);
     assert.equal(status().items[0].transcribed, true);
     const folders = readdirSync(queue).filter(f => existsSync(join(queue, f, 'film.json')));
@@ -134,4 +146,15 @@ test('real Vulkan audio → interrupted translation → cached retry → review 
     assert.equal(readFileSync(prior, 'utf8'), 'protected');
     assert.deepEqual(readdirSync(movies).sort(), ['Testfilm.mkv', 'Vorhanden.de.forced.srt', 'Vorhanden.mkv']);
     assert.deepEqual(readFileSync(film), source);
+    const second = join(movies, 'Sperrtest.mkv');
+    copyFileSync(film, second);
+    writeFileSync(join(dir, 'input.json'), JSON.stringify([{ path: second, skipExisting: true }]));
+    assert.match(execute(process.execPath, analyze, 0, 'reader'), /Status vorübergehend gesperrt/);
+    const retry = status().items[0];
+    assert.equal(retry.phase, 'Zur Prüfung');
+    assert.equal(retry.retryCount, 1);
+    assert.equal(retry.error, '');
+    assert.equal(readdirSync(retry.folder).filter(name => /^whisper-/.test(name)).length, 1);
+    assert.match(readFileSync(join(retry.folder, 'Entwurf.de.forced.srt'), 'utf8'), /Mitbürger/);
+    assert.equal(existsSync(join(movies, 'Sperrtest.de.forced.srt')), false);
 });

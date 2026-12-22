@@ -297,6 +297,33 @@ test('both review phases survive polling and a failed film is retried last', asy
     assert.equal(JSON.parse(readFileSync(join(auto,'batch.json'))).at(-1).path,files[0]);
 });
 
+test('a locked library snapshot does not request stop or lose final results', { skip: process.platform !== 'win32' }, t => {
+    const { media, dir, cli, auto } = fixture(t);
+    writeFileSync(join(media, 'Film.mkv'), 'movie');
+    writeFileSync(join(dir, 'doctor.mjs'), '');
+    writeFileSync(join(dir, 'subtitle-queue.mjs'), `
+        import { openSync, closeSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+        import { setTimeout as wait } from 'node:timers/promises';
+        export const isComplete = () => false;
+        if (process.argv[2] === 'analyze') {
+            const items = JSON.parse(readFileSync(process.argv[3]));
+            const out = process.argv[4];
+            const fd = openSync('runs/auto/status.json', 'r');
+            items[0].phase = 'Whisper analysiert';
+            writeFileSync(out, JSON.stringify({running:true, stopped:false, items}));
+            await wait(2400);
+            closeSync(fd);
+            if (existsSync(out+'.stop') || existsSync('runs/auto/status.json.stop')) throw Error('unwanted stop');
+            items[0].phase = 'Keine Vorschläge';
+            items[0].percent = 100;
+            writeFileSync(out, JSON.stringify({running:false, stopped:false, items}));
+        }`);
+    const result = cli(['run', media]);
+    assert.equal(result.completed, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(JSON.parse(readFileSync(join(auto,'status.json'))).running, false);
+});
+
 test('a forged batch cannot redirect progress to a different film', t => {
     const { media, dir, cli } = fixture(t);
     writeFileSync(join(media, 'Film.mkv'), 'movie');

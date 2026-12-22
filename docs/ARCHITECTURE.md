@@ -18,6 +18,12 @@ Die Automatik verwendet eine eigene Sperre. Die Warteschlange serialisiert Analy
 
 ### Status richtig auswerten
 
+Der Worker bündelt Prozentmeldungen pro Sekunde. Phasenwechsel werden sofort versucht. Bei einer Windows-Dateisperre hält er nur den neuesten Stand im Speicher und versucht die Anzeige mit wachsendem Abstand erneut. Ein gesperrtes Verlaufsprotokoll erzeugt eine Warnung. Auch der Koordinator darf eine gesperrte Zwischenanzeige nachholen. Beim Abschluss müssen beide Prozesse ihren Endstand schreiben. Ein dauerhafter Fehler darf keinen erfolgreichen Abschluss vortäuschen.
+
+Für erforderliche Dateien schreibt der Worker zunächst eine eigene temporäre Datei mit Flush. Bei EPERM, EBUSY oder EACCES wiederholt er das Umbenennen bis zu neunmal mit insgesamt 2,13 Sekunden geplanter Wartezeit. Die bestehende Datei bleibt bis zum erfolgreichen Austausch erhalten. Erst nach Prüfung der Prüfsummen aller erwarteten Ergebnisdateien gilt die Analyse als abgeschlossen.
+
+Die Analyse wiederholt einen Film bei ausgewählten technischen Fehlern höchstens zweimal nach einer und drei Sekunden. Jede Wiederholung prüft Stopp, Ausschluss, Film und gespeicherte Abschnitte erneut. Ungültige Eingaben, voller Datenträger und fachliche Unsicherheit lösen keine Wiederholung aus. Der Freigabeschritt wird nie automatisch wiederholt.
+
 Nach einem regulär angehaltenen oder abgeschlossenen Lauf zieht `node auto.mjs run "<Ordner>" --retry-failed-first` die offenen Fehler desselben Ordners vor. Der erneute Scan prüft alle Dateien und übernimmt intakte Ergebnisse. Anschließend läuft der übrige Auftrag weiter. Ohne Schalter bleiben frühere Fehler hinten. Eine laufende Instanz zuerst über ihre eigene Lauf-ID anhalten und den Abschluss abwarten.
 
 Für den letzten Abschnitt zählt das Ende der gewählten Tonspur relativ zum Containerstart. Bei fehlenden Zeitangaben gilt die Filmdauer. Ein vor dem Bild endender Ton erfordert keinen weiteren leeren Abschnitt. Leere Daten mitten im Film bleiben ein Fehler.

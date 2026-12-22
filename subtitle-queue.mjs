@@ -47,17 +47,80 @@ function command(file, args) {
     return result.stdout.trim();
 }
 
-function atomicWrite(path, contents) {
+const sharingError = e => ['EPERM', 'EBUSY', 'EACCES'].includes(e?.code);
+const waitCell = new Int32Array(new SharedArrayBuffer(4));
+// Only the rename is replayed. Never unlink the previous good version.
+function atomicWrite(path, contents, durable = true) {
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
-        writeFileSync(temporary, contents, { flag: 'wx' });
-        renameSync(temporary, path);
+        writeFileSync(temporary, contents, { flag: 'wx', flush: durable });
+        for (let n = 0; ; n++) {
+            try { renameSync(temporary, path); break; }
+            catch (e) {
+                if (!durable || !sharingError(e) || n >= 9) throw e;
+                Atomics.wait(waitCell, 0, 0, Math.min(500, 10 * 2 ** n));
+            }
+        }
     } finally {
-        if (existsSync(temporary)) unlinkSync(temporary);
+        try { if (existsSync(temporary)) unlinkSync(temporary); }
+        catch (e) { console.warn('Temporäre Datei konnte nicht entfernt werden:', e.message); }
     }
 }
 
 const writeJson = (path, data) => atomicWrite(path, JSON.stringify(data, null, 2));
+
+// Keep one pending snapshot, always from current memory. No stale timer may
+// overwrite a final report. Intermediate updates never wait on a Windows lock.
+export function progressWriter(path, state, write = atomicWrite) {
+    let timer, last = -Infinity, blocked = 0, next = 0, closed = false, fault;
+    function send(urgent = false) {
+        if (!path || closed || fault) return;
+        const now = performance.now();
+        const wait = Math.max(next, urgent ? now : last + 1000) - now;
+        if (wait > 0) {
+            timer ??= setTimeout(() => { timer = undefined; send(true); }, Math.ceil(wait));
+            return;
+        }
+        clearTimeout(timer);
+        timer = undefined;
+        try {
+            write(path, JSON.stringify(state), false);
+            last = now;
+            blocked = 0;
+        } catch (e) {
+            if (!sharingError(e)) { fault = e; return; }
+            if (!blocked) console.warn('Status vorübergehend gesperrt. Analyse läuft weiter.', e.code);
+            next = now + Math.min(2000, 50 * 2 ** Math.min(blocked++, 6));
+            timer = setTimeout(() => { timer = undefined; send(true); }, Math.max(1, next - now));
+        }
+    }
+    return {
+        send,
+        check() { if (fault) throw fault; },
+        finish() {
+            closed = true;
+            clearTimeout(timer);
+            if (path) write(path, JSON.stringify(state), true);
+            if (fault) throw fault;
+        },
+    };
+}
+
+export async function recoverFilm(work, check, onRetry) {
+    for (let attempt = 0; ; attempt++) {
+        check();
+        try { return await work(); }
+        catch (e) {
+            const temporary = sharingError(e) || ['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ECONNREFUSED',
+                'UND_ERR_SOCKET'].includes(e?.cause?.code ?? e?.code) ||
+                [429,502,503,504].includes(e?.httpStatus) || e?.name === 'TimeoutError';
+            if (!temporary || attempt >= 2) throw e;
+            check();
+            onRetry(attempt + 1, e);
+            for (let i = 0; i < (attempt ? 12 : 4); i++) { await delay(250); check(); }
+        }
+    }
+}
 const ps = (name, args) => command(pwsh, ['-NoProfile', '-File', join(root, name), ...args]);
 const forcedPath = path => join(dirname(path), `${parse(path).name}.de.forced.srt`);
 const videoExtensions = new Set(['.mkv', '.mp4', '.m4v', '.avi', '.mov', '.wmv', '.webm', '.ts', '.m2ts', '.mpg', '.mpeg']);
@@ -615,7 +678,7 @@ async function localApi(path, body, signal) {
         body: body && JSON.stringify(body),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(body ? 300000 : 3000),
     });
-    if (!response.ok) throw new Error(`${llamaPort ? 'llama.cpp' : 'Ollama'} antwortet mit HTTP ${response.status}.`);
+    if (!response.ok) throw Object.assign(new Error(`${llamaPort ? 'llama.cpp' : 'Ollama'} antwortet mit HTTP ${response.status}.`), { httpStatus: response.status });
     const data = await response.json();
     if (!llamaPort) return data;
     return body ? { message: data.choices?.[0]?.message } :
@@ -1268,6 +1331,7 @@ async function analyze(entry, queuePath, update, checkStop) {
         review.map(cue => [stamp(cue.start), cue.status, cue.language, cue.original, cue.de, cue.run, cue.reason || ''].map(cell).join('\t')).join('\r\n'));
     writeJson(reviewPath, review);
     markComplete(folder, draft.length > 0);
+    if (!isComplete(folder)) throw new Error('Gespeichertes Ergebnis unvollständig. Bitte erneut prüfen.');
     console.log(`${draft.length} Vorschläge. Einzelne Stellen und endgültige Fassung im Monitor prüfen.`);
     const summary = summarize(review);
     update(summary.drafts || summary.unclear || summary.music ? 'Zur Prüfung' : 'Keine Vorschläge', 100, { folder, ...summary });
@@ -1301,10 +1365,15 @@ async function runQueue(path, statusPath, drive) {
     const state = { running: true, stopped: false, error: '', items: entries.map(entry => ({
         path: entry?.path, phase: 'Wartet', percent: 0, folder: '', error: '', transcribed: false, lines: 0, drafts: 0, unclear: 0,
     })) };
-    const report = () => { if (statusPath) writeJson(statusPath, state); };
+    const progress = progressWriter(statusPath, state);
+    let logWarning = false;
     const activity = (message) => {
-        if (statusPath) appendFileSync(`${statusPath}.activity.log`,
+        try { if (statusPath) appendFileSync(`${statusPath}.activity.log`,
             `${new Date().toLocaleString('de-DE')}  ${message.replace(/\s+/g, ' ')}\r\n`, 'utf8');
+        } catch (e) {
+            if (!logWarning) console.warn('Verlauf nicht beschreibbar:', e.message);
+            logWarning = true;
+        }
     };
     const descriptions = {
         'Film prüfen': 'Datei und Tonspur prüfen.',
@@ -1331,7 +1400,8 @@ async function runQueue(path, statusPath, drive) {
         readLedger();
         if (drive) writeJson(path, entries);
         activity(`${entries.length} Filmdateien in der Warteschlange. Lokale Werkzeuge vorbereiten.`);
-        report();
+        progress.send(true);
+        progress.check();
         checkStop();
         let tags;
         try { tags = await localApi('/api/tags'); } catch (error) {
@@ -1362,7 +1432,7 @@ async function runQueue(path, statusPath, drive) {
                         : phase === 'Prüfung nötig' ? `Film konnte nicht abgeschlossen werden. ${item.error}` : descriptions[phase];
                     if (message) activity(`${title} · ${message}`);
                 }
-                report();
+                progress.send(changed);
             };
             try {
                 checkStop();
@@ -1373,8 +1443,11 @@ async function runQueue(path, statusPath, drive) {
                 };
                 checkFilm();
                 update('Film prüfen', 0);
-                await analyze(entry, path, update, checkFilm);
-                recordFilm(item);
+                await recoverFilm(() => analyze(entry, path, update, checkFilm), checkFilm, (attempt, e) => {
+                    item.retryCount = attempt;
+                    activity(`${parse(item.path).name} – Technischer Wiederholungsversuch ${attempt}/2: ${e.message}`);
+                    progress.send(true);
+                });
             } catch (error) {
                 if (error === stopped) {
                     if (item.phase !== 'Wartet') update('Unterbrochen', item.percent);
@@ -1383,6 +1456,7 @@ async function runQueue(path, statusPath, drive) {
                 if (error === skipped) {
                     update('Übersprungen', 100);
                     recordFilm(item);
+                    progress.check();
                     continue;
                 }
                 failed++;
@@ -1393,7 +1467,11 @@ async function runQueue(path, statusPath, drive) {
                     recordFilm(item);
                 }
                 console.error(`${entry?.path || 'Auftrag'}: ${error.message}`);
+                progress.check();
+                continue;
             }
+            recordFilm(item);
+            progress.check();
         }
         if (failed) throw new Error(`${failed} Auftrag/Aufträge offen. Die vorhandenen Teilergebnisse werden beim nächsten Lauf wiederverwendet.`);
         activity('Lauf abgeschlossen. Bereite Filme können im Monitor geprüft werden.');
@@ -1403,7 +1481,7 @@ async function runQueue(path, statusPath, drive) {
     } finally {
         server?.kill();
         state.running = false;
-        try { report(); } finally { release(); }
+        try { progress.finish(); } finally { release(); }
     }
 }
 

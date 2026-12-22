@@ -31,18 +31,26 @@ const reject = (item, error) => Object.assign(item, { phase: 'Prüfung nötig', 
 // Antivirus and the monitor can hold a Windows handle briefly. Never remove the
 // previous valid snapshot to make room for a new one.
 const waitBuffer = new Int32Array(new SharedArrayBuffer(4));
-function save(file, value) {
+const locked = error => ['EPERM', 'EBUSY', 'EACCES'].includes(error?.code);
+function withDiskRetry(action) {
+    for (let retry = 0; ; retry++) {
+        try { return action(); }
+        catch (e) {
+            if (retry >= 9 || !locked(e)) throw e;
+            Atomics.wait(waitBuffer, 0, 0, Math.min(500, 10 * 2 ** retry));
+        }
+    }
+}
+function save(file, value, required = true) {
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
         writeFileSync(tmp, JSON.stringify(value), { flag: 'wx', flush: true });
-        for (let retry = 0; ; retry++) {
-            try { renameSync(tmp, file); break; }
-            catch (e) {
-                if (retry >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
-                Atomics.wait(waitBuffer, 0, 0, 10 * 2 ** retry);
-            }
-        }
-    } finally { rmSync(tmp, { force: true }); }
+        if (required) withDiskRetry(() => renameSync(tmp, file));
+        else renameSync(tmp, file);
+    } finally {
+        try { rmSync(tmp, { force: true }); }
+        catch (e) { console.warn('Temporäre Datei konnte nicht entfernt werden:', e.message); }
+    }
 }
 
 function alive(file) {
@@ -134,9 +142,17 @@ function summary(state) {
     return state;
 }
 
-function persist(state) {
+let pendingStatus = false;
+function persist(state, required = true) {
     state.updatedUtc = new Date().toISOString();
-    save(status, summary(state));
+    try {
+        save(status, summary(state), required);
+        pendingStatus = false;
+    } catch (e) {
+        if (required || !locked(e)) throw e;
+        if (!pendingStatus) console.warn('Anzeige verzögert. Verarbeitung läuft weiter.', e.code);
+        pendingStatus = true;
+    }
 }
 
 function existingSubtitle(path, item) {
@@ -200,7 +216,7 @@ async function scan(state, preview) {
         if (preview) return false;
         if (existsSync(stop)) return true;
         if (performance.now() - updated >= 1500) {
-            persist(state);
+            persist(state, false);
             updated = performance.now();
         }
         return false;
@@ -288,8 +304,8 @@ async function batch(state, items) {
     const input = join(dir, 'batch.json');
     const output = join(dir, 'batch-status.json');
     const pause = output + '.stop';
-    rmSync(output, { force: true });
-    rmSync(pause, { force: true });
+    withDiskRetry(() => rmSync(output, { force: true }));
+    withDiskRetry(() => rmSync(pause, { force: true }));
     if (existsSync(stop)) return;
     save(input, items.map(({ path }) => ({ path, skipExisting: true })));
     let last = '', lastWrite = 0;
@@ -299,7 +315,12 @@ async function batch(state, items) {
             persist(state);
         }
         if (!existsSync(output)) return;
-        const data = read(output);
+        let data;
+        try { data = final ? withDiskRetry(() => read(output)) : read(output); }
+        catch (e) {
+            if (!final && locked(e)) return;
+            throw e;
+        }
         if (!Array.isArray(data?.items) || data.items.length !== items.length ||
             typeof data.running !== 'boolean' || typeof data.stopped !== 'boolean' ||
             data.items.some((x, i) => x?.path !== items[i].path ||
@@ -309,14 +330,14 @@ async function batch(state, items) {
             throw new Error('Status passt nicht zur aktiven Warteschlange.');
         }
         const snapshot = JSON.stringify(data.items);
-        if (last !== snapshot) {
+        if (last !== snapshot || pendingStatus || final) {
             // Phase changes are immediate. Limit full-library writes for pure
             // percentage updates during long films.
             if (!final && performance.now() - lastWrite < 4000 && last &&
                 data.items.every((v, i) => items[i].phase === v.phase)) return data;
             last = snapshot;
             data.items.forEach((v, i) => Object.assign(items[i], v));
-            persist(state);
+            persist(state, final);
             lastWrite = performance.now();
         }
         return data;

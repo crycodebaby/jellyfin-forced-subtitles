@@ -2,6 +2,12 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Arbeitsstand vom 22. Dezember 2026
+
+Bei Dateisperren zuerst die Tests in `tests/resilience.test.mjs`, `tests/auto.test.mjs` und `tests/pipeline.test.mjs` ausführen. Die Windows-Tests blockieren echte Dateihandles. Der Pipeline-Test verwendet FFmpeg und Vulkan mit einer Testaufnahme sowie simulierte Modellantworten und HTTP-Fehler. Er prüft die Wiederverwendung des Audioergebnisses und den Entwurf ohne Veröffentlichung. Für die Ergebnisqualität bleibt eine separate Prüfung am Originalton erforderlich.
+
+Ein aktiver Koordinator lädt den Worker je Achterblock neu. Änderungen in `auto.mjs` greifen erst beim nächsten regulären Start. Die aktive Gesamtstatusdatei darf nicht von einem zweiten Prozess korrigiert werden.
+
 ## Arbeitsstand vom 21. Dezember 2026
 
 ### Wiederanlauf und Tonprüfung
