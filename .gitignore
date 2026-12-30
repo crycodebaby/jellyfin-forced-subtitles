@@ -53,6 +53,11 @@
 !/tests/studio-edge-transfer.mjs
 !/tests/studio-edge-cells.mjs
 !/tests/studio-edge-alignment.mjs
+!/tests/studio-following-reference.mjs
+!/tests/studio-following-transfer.mjs
+!/tests/studio-following-punctuation.mjs
+!/tests/studio-following-experiment.mjs
+!/tests/studio-following-report.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

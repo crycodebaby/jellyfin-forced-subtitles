@@ -57,6 +57,40 @@ V2 ergänzt nur einen Hinweis bei kurzen, parallel gebauten Aussagen oder Antwor
 
 Die 384 alten und neuen Textpaare durchlaufen zusätzlich beide Entwurfswege mit denselben simulierten Aktivitätswerten. Nur Hinweise und Version dürfen sich unterscheiden. Alle Übersetzungsvorschläge waren zuvor schon prüfpflichtig. Der WPF-Test mit echter Test-CLI beschränkt sich auf das Öffnen und Entscheiden in einer vorbereiteten temporären Datenbank. Die vorausgehende Analyse bekommt künstliche Messwerte. Keine Aussage zu echter ASR, Übersetzungsinferenz, privatem Filmmaterial oder zur Häufigkeit in der Bibliothek.
 
+### Nachrückende Vorschläge
+
+```powershell
+node --test tests/studio-following.test.mjs tests/studio-ui.test.mjs
+node --test "--test-name-pattern=^optional switch decision" tests/studio-state.test.mjs
+node tests/studio-following-report.mjs
+```
+
+Der Bericht akzeptiert keine Eingabepfade. Er gibt Summen und Prüfsummen aus. Code 2 meldet unerwünschte Vorschläge, verfehlte Sprechzeit oder falsche Übersetzungen. Code 1 bedeutet einen technischen Fehler. Der Regressionstest ist erfolgreich, wenn er die bekannten Fehler wiederfindet.
+
+Drei unabhängig entworfene, vor der Auswertung fixierte Gruppen enthalten 86 künstliche Paare über einer Fenstergrenze. Nur die beiden Zeitfenster und Textpaare gehen in den Versuch ein. Die zweite Lesart zählt als eigene Äußerung nur bei entsprechender Referenz. Die Erkennung als Französisch, Signalaktivität, Kontrolllesungen und Übersetzungsantworten sind simuliert. Zusammenführung, Entwurfswahl und Studio-Prüfung nutzen die vorhandenen Programmfunktionen. Es gibt keine Messung realer ASR oder Hörqualität.
+
+Mit positivem Audit beider Zeilen ist kein zweiter Vorschlag ausgewählt. Sieben Paare verschmelzen bereits vor dem Audit. Bei den übrigen 79 fällt die Blockade der zweiten Lesart weg, wenn die erste vor der Entwurfserstellung zurückgestellt wird. Ein unsicheres Audit, Wortkonfidenz 0,69 und eine fehlende Kontrolllesung wurden **getrennt** simuliert. Die Ergebnisse für die zweite Zeile sind identisch. Bei einer im gespeicherten Entwurf bereits als `overlap` markierten Zeile löst die nachträgliche Studio-Prüfung diesen Wechsel nicht aus.
+
+| Gruppe | Nötige zweite Zeile im Entwurf | Doppelt | Fehlalarm | Satzfragment | Unklar | Warnungen bei falschem Text¹ | Warnungen bei korrektem Text¹ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Erste Gruppe | 10/12 | 3 | 4 | 4 | 3 | 2/3 | 0/7 |
+| Transfer | 13/14 | 4 | 5 | 4 | 1 | 1/2 | 0/11 |
+| Satzzeichen | 12/12 | 0 | 0 | 12 | 4 | 1/3 | 0/9 |
+
+¹ Gezählt werden Sprach- und Bedeutungshinweise bei ausgewählten nötigen Zeilen. Eine Warnung kann auch einen anderen Aspekt betreffen. Alle Vorschläge erfordern eine Entscheidung. Unklare Fälle bleiben offen.
+
+| Gruppe | Sprechzeit in ms | Verfehlt | Überhang | Zusätzliche Lesezeit | Voll / teilweise / ohne Schnitt / fehlt |
+|---|---:|---:|---:|---:|---:|
+| Erste Gruppe | 6.170 | 1.220 | 9.130 | 260 | 10 / 0 / 0 / 2 |
+| Transfer | 6.960 | 1.930 | 6.160 | 2.400 | 10 / 1 / 2 / 1 |
+| Satzzeichen | 15.200 | 0 | 0 | 500 | 12 / 0 / 0 / 0 |
+
+Zeitbasis sind die vorgegebenen Sprechintervalle der 38 nötigen zweiten Antworten. Die drei zusammengeführten Antworten zählen vollständig als verfehlt. Bei zwei weiteren stimmt der Text, aber keine Millisekunde der erkannten Zeit trifft die Antwort. Die Anzeigeverlängerung zählt getrennt. Es fehlt eine unabhängige Referenz für das redaktionelle Anzeigeende.
+
+**Gegenbelege.** Wortgleichheit kann sowohl einen zweiten Ruf als auch eine Wiederholung derselben Aufnahme bedeuten. Die Fortsetzungsregel mit Komma oder Auslassungspunkten markiert in den ersten beiden Gruppen alle acht Fragmente und keine nötige Antwort. In der dritten Gruppe erwischt sie acht von zwölf Fragmenten und ebenso acht von zwölf nötigen Antworten. Beide Regeln bleiben im Test. Für weitere Blindversuche neue Beispiele verwenden.
+
+**Bedienung.** In 21, 23 und 27 Fällen fehlt die zweite Lesart in der Liste **Auffällige Stellen**, obwohl sie im Entwurf steht. Der WPF-Test prüft in allen 79 erhaltenen Paaren, dass man beide Lesarten von jeder Seite aus vergleichen kann. Er prüft Filtern, Aktualisieren, verspätete Rückmeldungen, Mehrfachüberschneidungen und manuelle Anzeigezeiten. Der separate Wiederanlauftest verwendet WPF, eine lokale Test-CLI und eine temporäre SQLite-Datenbank mit künstlichen Aktivitätsdaten. Er speichert genau eine Entscheidung und prüft die unveränderte Nachbarzeile nach erneutem Öffnen. Keine Sichtprüfung am Bildschirm oder Messung menschlicher Fehlerquoten.
+
 ### Überlappende Erkennungsfenster
 
 ```powershell

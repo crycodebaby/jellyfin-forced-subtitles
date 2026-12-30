@@ -163,6 +163,13 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
                 <TextBlock Name="Speech" Foreground="#466074" FontSize="13" Margin="0,-7,0,14" Typography.NumeralAlignment="Tabular"/>
                 <TextBlock Text="Erkannter Wortlaut" Style="{StaticResource Caption}"/>
                 <TextBlock Name="Original" Margin="0,4,0,15" TextWrapping="Wrap" FontSize="18"/>
+                <Expander Name="Overlap" Visibility="Collapsed" Foreground="#245965" FontWeight="SemiBold"
+                    Margin="0,0,0,14" HorizontalContentAlignment="Stretch">
+                  <Border Background="#EEF6F6" CornerRadius="6" Padding="12,9" Margin="0,6,0,0">
+                    <TextBlock Name="OverlapText" Foreground="#173C50" FontWeight="Normal" TextWrapping="Wrap"
+                        Typography.NumeralAlignment="Tabular" LineHeight="21"/>
+                  </Border>
+                </Expander>
                 <TextBlock Text="Deutscher Untertitel" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
                 <TextBox Name="Translation" FontSize="18" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                     MinHeight="73" MaxHeight="146" AutomationProperties.Name="Deutscher Untertitel"/>
@@ -191,7 +198,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
     $views = @{}
     foreach ($name in 'Import','Refresh','Jobs','Count','Reduce','Simulation','Origin','Phase','BindingLabel','Title','Detail','Meter','Progress',
         'Bar','Body','Hint','HintTitle','HintText','Editor','Prev','Next','Index','Filter','ReasonBox','Reason','NoRows',
-        'Fields','Original','Translation','Start','End','Span','Speech','Decision','Include','Notice','Primary','Save','Cancel') {
+        'Fields','Original','Overlap','OverlapText','Translation','Start','End','Span','Speech','Decision','Include','Notice','Primary','Save','Cancel') {
         $views[$name] = $window.FindName($name)
     }
     if ($Pilot) {
@@ -263,6 +270,40 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
             $views.Span.Text = $ms -gt 0 ? ('{0:0.###} s' -f ($ms/1000)) : 'Zeit prüfen'
         } catch { $views.Span.Text = 'Zeit prüfen' }
     }
+    function Show-StudioOverlap($Row) {
+        # Compare original half-open intervals across filters. Display holds
+        # and manual edits must not fabricate or erase a temporal relation.
+        $views.Overlap.IsExpanded = $false
+        $views.OverlapText.Text = ''
+        $views.Overlap.Header = ''
+        Set-Visible $views.Overlap $false
+        if (!$Row -or $state.job.phase -notin 'review','checked') { return }
+        $from = $Row.speechStart
+        $to = $Row.speechEnd
+        if (($from -isnot [long] -and $from -isnot [int]) -or ($to -isnot [long] -and $to -isnot [int]) -or
+            $from -lt 0 -or $from -ge $to) { return }
+        $blocks = foreach ($other in $state.job.rows) {
+            if ($other.id -eq $Row.id) { continue }
+            $a = $other.speechStart
+            $b = $other.speechEnd
+            if (($a -isnot [long] -and $a -isnot [int]) -or ($b -isnot [long] -and $b -isnot [int]) -or
+                $a -lt 0 -or $a -ge $b -or $a -ge $to -or $b -le $from) { continue }
+            $start = [math]::Max([long]$a,[long]$from)
+            $end = [math]::Min([long]$b,[long]$to)
+            $span = (Format-StudioTime $start) + ' – ' + (Format-StudioTime $end)
+            $text = $other.original ? $other.original : 'Kein Wortlaut erkannt'
+            if ($other.de) {
+                $label = if (!$other.reviewed) { $other.include ? 'Vorschlag' : 'Zurückgestellt' }
+                    else { $other.include ? 'Aufgenommen' : 'Ausgelassen' }
+                $text += [Environment]::NewLine + $label + '   ' + $other.de
+            }
+            $span + [Environment]::NewLine + $text
+        }
+        if (!$blocks) { return }
+        $views.Overlap.Header = "Zeitüberschneidungen ($(@($blocks).Count))"
+        $views.OverlapText.Text = $blocks -join ([Environment]::NewLine * 2)
+        Set-Visible $views.Overlap $true
+    }
     function Show-StudioRow([int] $Index) {
         $state.filling = $true
         $rows = $state.items
@@ -284,6 +325,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.End.Text = Format-StudioTime $row.end
         $views.Translation.Text = $row.de
         $views.Original.Text = $row.original ? $row.original : 'Kein Wortlaut erkannt'
+        Show-StudioOverlap $row
         $views.Include.IsChecked = $row.include -eq $true
         $views.Decision.Text = if ($row.requiresDecision -eq $false) { 'Automatisch ausgelassen' }
             elseif ($row.reviewed) { 'Geprüft' } else { 'Offen' }
@@ -387,6 +429,9 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
                 $job.title -match '[\\/]' -or !$job.title) { throw 'Ungültiger Auftrag.' }
             if ($versions[$job.id] -gt $job.version) { return }
         }
+        $keepContext = $views.Overlap.IsExpanded -and !$state.dirty -and $Action -notin 'edit','import'
+        $priorJob = $state.job
+        $priorRow = $state.row.id
         $state.available = $true
         $state.copyOnly = $false
         $chosenId = if ($Action -eq 'import' -or !$state.job) { $Reply.selected } else { $state.job.id }
@@ -403,6 +448,10 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $keepRow = $Action -ne 'import' -and ($Action -ne 'edit' -or $moreSwitches) -and
             $state.job.id -ceq $chosenId -and $state.job.phase -eq $state.jobs[$selected].phase
         Show-StudioJob $state.jobs[$selected] $keepRow
+        if ($keepContext -and $state.job.id -ceq $priorJob.id -and $state.job.version -eq $priorJob.version -and
+            $state.row.id -eq $priorRow -and $views.Overlap.Visibility -eq 'Visible') {
+            $views.Overlap.IsExpanded = $true
+        }
     }
     function Test-Discard {
         if (!$state.dirty) { return $true }

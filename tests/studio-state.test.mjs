@@ -482,7 +482,8 @@ test('optional switch decision crosses WPF, test-only CLI and SQLite with stubbe
     skip:process.platform!=='win32',
 },async t=>{
     const row = {...word,end:2400,language:'de',sourceLanguage:'de',status:'german',original:'Jetzt. Ça va ?',de:''};
-    const f = setup(t,{rows:[row],model:'mock',observe:voice});
+    const neighbor = {...row,id:2,start:1200,end:1800,original:'Hier entlang.'};
+    const f = setup(t,{rows:[row,neighbor],model:'mock',observe:voice});
     const before = await f.analyze(); // artificial in-memory cells only
     assert.deepEqual(before.switchCandidates,[1]);
     assert.equal(before.total,0);
@@ -508,6 +509,9 @@ Show-WhisperStudio -Verify {
     Wait-StudioDecision
     if ($window.IsVisible -or $views.Filter.Items[3].Visibility -ne 'Visible') { throw 'Filter missing' }
     $views.Filter.SelectedIndex = 3
+    if ($state.items.Count -ne 1 -or $views.Overlap.Visibility -ne 'Visible' -or
+        $views.OverlapText.Text -notmatch 'Hier entlang' -or $views.OverlapText.Text -notmatch '00:00:01,200') { throw 'Filtered context missing' }
+    $views.Overlap.IsExpanded = $true
     if ($views.Include.IsChecked -or $state.row.id -ne 1 -or $views.Primary.Content -ne 'Auslassung bestätigen' -or
         !$views.Primary.IsEnabled -or $state.dirty) { throw 'No explicit decision' }
     $views.Primary.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
@@ -518,6 +522,9 @@ Show-WhisperStudio -Verify {
     Wait-StudioDecision
     if ($views.Filter.Items[3].Visibility -ne 'Collapsed' -or $views.Primary.IsEnabled -or
         $views.Decision.Text -ne 'Geprüft' -or $views.Include.IsChecked) { throw 'Reopen' }
+    if ($views.Overlap.IsExpanded -or $views.OverlapText.Text -notmatch 'Hier entlang') { throw 'Lost context after reopen' }
+    Show-StudioRow 1
+    if ($views.OverlapText.Text -notmatch 'Ça va' -or $state.dirty) { throw 'Reverse context missing' }
 }
 `);
     const processResult = spawnSync('pwsh',['-NoProfile','-STA','-File','optional.ps1'],{
@@ -530,7 +537,7 @@ Show-WhisperStudio -Verify {
     assert.equal(after.total,1);
     assert.equal(after.done,1);
     assert.deepEqual(after.switchCandidates,[]);
-    assert.deepEqual(after.rows,[{...before.rows[0],requiresDecision:true}]);
+    assert.deepEqual(after.rows,[{...before.rows[0],requiresDecision:true},before.rows[1]]);
     await assert.rejects(f.run(approve(after)));
 });
 

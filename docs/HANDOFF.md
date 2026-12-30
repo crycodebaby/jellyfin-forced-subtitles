@@ -2,6 +2,13 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Fünfte Runde ab `250bbe6` · Nachrückende Vorschläge
+
+- **Auswahl.** Sieben von [86 künstlichen Paaren](TESTING.md#nachrückende-vorschläge) verschmelzen vor der Prüfung. Bei den übrigen haben drei getrennt simulierte Gründe für das Zurückstellen der ersten Zeile denselben Effekt. Es rücken 35 von 38 nötigen zweiten Antworten, sieben Doppelungen, neun Fehlalarme, 20 Fragmente und acht unklare Lesarten nach. Zwei Antworten verfehlen die Referenzzeit komplett. Bei vier von acht inhaltlich falschen nötigen Entwürfen fehlt ein Texthinweis. Keine eigene Inferenz oder private Hörprobe.
+- **Änderung.** WPF zeigt überlappende Originalzeiten, Wortlaut und Bearbeitungsstand zum Aufklappen. In 71 von 79 erhaltenen Paaren war die zweite Zeile im Filter für Auffälligkeiten verborgen. Eine automatische Unterdrückung nach Satzzeichen träfe im dritten Satz acht von zwölf nötigen Antworten. Keine Änderung an Worker, Modell, Schwellen, Filterauswahl oder gespeicherten Freigaben.
+- **Wiederanlauf.** 283 Tests bestanden, ein Vulkan- und zwei YAMNet-Tests vorab ausgeschlossen. Kontext in 79 Paaren beidseitig geprüft. WPF und Test-CLI öffnen die gespeicherte Entscheidung mit unveränderter Nachbarzeile erneut. `node tests/studio-following-report.mjs` meldet die Fehler mit Code 2. Fingerabdruck `1824f4e8938b76497294ac6f53ffd65498cb89f25b2419b3c83e831eaf0c3fd1`.
+- **Nächster Versuch.** Zuerst Anweisung, aktive Läufe und Branch prüfen. Bei gleicher Lesart kippt die Zusammenführung von 700/1.400 ms auf 690/1.390 ms Überlappung. Dieselbe Beobachtung passt zu einem zweiten Ruf und einer Doppelung. Mit neuen unabhängigen Fällen die Grenzen beidseits variieren, Gegenlesung und Aktivität getrennt stören. Verlorene Sprachzeit, zusätzliche Einblendungen und Prüfaufwand gegen den unveränderten Worker messen. Keine Schwellenverschiebung aus diesem Einzelbeispiel ableiten.
+
 ## Vierte Runde ab `dc6fe6a` · Verlust am Fensterrand
 
 - **Gegenprobe.** Keine pauschale Übernahme von `mixedAudio` aus verworfenen Randlesarten. In der [Zeitgruppe](TESTING.md#überlappende-erkennungsfenster) würden sieben weitere Stellen prüfpflichtig. Nur eine trifft den Einwurf, drei verfehlen ihn zeitlich, drei sind Negativkontrollen. Der einzige Zusatztreffer bei versetzten Aktivitätsrastern bleibt ohne Sprachsignal bestehen. Ein größerer Hörbereich nimmt zusätzlichen Nachbardialog auf.

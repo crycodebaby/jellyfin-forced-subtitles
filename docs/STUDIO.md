@@ -45,6 +45,10 @@ Für den isolierten MED-1.2c.2-Host kann `dispatch` zusätzlich `singleAttempt: 
 
 ## Dialogprüfung bei neuen Importen
 
+Unter **Zeitüberschneidungen** kannst du den Wortlaut anderer Zeilen aufklappen, die sich mit der ausgewählten Stelle überschneiden. Das funktioniert auch über Filtergrenzen hinweg. Zu sehen sind die gemeinsame Zeitspanne und, falls vorhanden, der gespeicherte deutsche Text mit Bearbeitungsstand. Ein Vorschlag ist noch offen. Prüfe beim Gegenhören, ob eine zweite Stimme, eine Fortsetzung oder eine doppelte Lesart vorliegt.
+
+Für den Vergleich zählen die ursprünglich erkannten Zeiträume. Eine längere Lesezeit und manuell verschobene Einblendungen verändern ihn nicht. Aufklappen speichert keine Entscheidung. Bereits vor dem Import zusammengeführte Lesarten kann das Studio hier nicht mehr zeigen.
+
 Neue Studioaufträge verwenden `dialog-v2`. Zusätzlich zu den Hinweisen auf Verneinung, Anrede, Zahlen, Zeiteinheiten, Richtung und kopierte deutsche Dialogteile prüft das Studio bei kurzen französisch-deutschen Aussagen, ob „noch nicht“ und „nicht mehr“ vertauscht sein könnten. Der Hinweis bezieht sich auf den Entwurf und bleibt auch nach einer Korrektur nachvollziehbar. Text, Einblendung und Zeiten bleiben bei der Analyse gegenüber V1 gleich. Ein positives Modellaudit und eine fehlende Warnung lassen die Bedeutung offen.
 
 Der freiwillige Filter **Sprachwechsel** erscheint, wenn das Studio in automatisch ausgelassenen Zeilen bestimmte französische Wortgruppen findet. Er ist auch für ältere Aufträge verfügbar. Einzelne Lehnwörter und viele kurze Antworten fehlen, ein vorgelesener Titel kann einen Treffer auslösen. Musikzeilen mit Prüfgrund bleiben unter **Auffällige Stellen**. Der Filter spielt keinen Ton ab und legt keine neue Zeitgrenze fest.
