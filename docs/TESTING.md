@@ -4,6 +4,16 @@
 
 Arbeite in PowerShell 7 auf Windows x64, im Stamm einer isolierten Projektkopie. Nutze ausschließlich eigene Testdaten. Die echte Mediathek und die pausierte Warteschlange bleiben unberührt.
 
+## Whisper Studio
+
+```powershell
+node --test "tests/studio-*.test.mjs"
+```
+
+Die [Studio-Tests](STUDIO.md) prüfen die akustischen und sprachlichen Regeln, die gesonderte Redaktion, konkurrierende Fenster, Prozessabbruch, Wiederanlauf und die Bindung an die MED-Freigabe. Der Windows-Test lädt WPF ohne sichtbares Fenster. Er prüft die Oberfläche mit kontrollierten Antworten und zusätzlich einen lokalen Durchlauf mit CLI, SQLite, FFmpeg und YAMNet auf synthetischer Stille. Die bestätigte Modellherkunft und der Empfänger sind Testattrappen. Für die Belegbindung auch ohne Untertitelspur ist MED-1.2c.2 erforderlich. Kein Test erteilt eine reale Freigabe.
+
+Der [separate Audioversuch mit Offline-Wiederholung](STUDIO-AUDIO.md) misst den ursprünglichen und neuen Entwurf auf denselben Erkennungsdaten. Ein reproduziertes negatives Qualitätsurteil hat Code 2. Die Testsuite führt keine eigenständige GPU-Messung oder reale Übersetzung durch.
+
 ## Schneller Einstieg
 
 Für neue Vergleiche die [technische Szenenwertung v3](SCORING-V3.md) mit eingefrorener Referenz, Inventar und Laufdaten verwenden. Die Fensterprüfung weiter unten beschreibt den unveränderten v2-Rückweg. Die getrennte Vulkan-Diagnose braucht eine isolierte GPU-Zeit und simuliert bewusst die Übersetzung.

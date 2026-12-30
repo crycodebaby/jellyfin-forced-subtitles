@@ -2,6 +2,14 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Whisper Studio · Lokale Entwicklungsfassung
+
+Aufbauend auf `fb25a1d` ergänzt `ae3a665` die [Audioprüfung](STUDIO-AUDIO.md). Der [Windows-Editor](STUDIO.md) öffnet abgeschlossene Workerläufe und speichert Prüfung, Korrektur, Freigabe und Versandstand in einer separaten SQLite-Datenbank. Rückweg durch Schließen und Öffnen des bisherigen Monitors. Die produktive Queue und der Worker blieben unberührt. Die historische Vulkan-Option lehnt den durch zwei MED-Exporte geänderten Worker weiterhin ab. Die gesonderte Studio-Prüfung prüft beide Fassungen.
+
+Im gemeinsamen Arbeitsstand mit der separat entwickelten MED-1.2c.2-Belegbindung bestanden 221 Tests, davon 55 Studio-Tests. Für die Entscheidung ohne Spur benötigt das Studio die vierte Eingabe von `approveHandoff`. Der Host muss die signierte Fassungskennung beibehalten. Die lokale Integrationsprobe simulierte Modellnachweis und Empfänger. Eine tatsächliche Zustellung aus dem Studio ist offen.
+
+Bei 20 synthetischen Kontrollen fielen die reinen Fehlalarme von drei auf null. Die ungedeckte Referenzzeit stieg um 14.530 ms. Die technische Qualitätsprüfung bleibt negativ. Als Nächstes das Ende langer Vorschläge gegen unabhängige Wortgrenzen prüfen, die lokale Übersetzung belegen und die [private französische Hörprobe](BLINDTEST.md) durchführen. Keine Produktionsfreigabe.
+
 ## MED-1.2c · Lokale Übergabe nach redaktioneller Freigabe
 
 Aufbauend auf `7ca5f79` sind die bestehenden Prüfungen `editorialApproval` und `assertSource` importierbar. Der neue [Versandweg](ARCHITECTURE.md#freigegebene-untertitel-im-lokalen-test) bleibt von der laufenden Anwendung getrennt. 165 von 165 Tests bestanden, darunter acht neue [Übergabeprüfungen](TESTING.md#übergabe-an-den-media-server). Die getrennte HTTP-Probe im Serverprojekt bestätigte auch den Rückwechsel und die Wiedergabe der geprüften Textfassung nach Schließen des Versands und Neustart des Servers.
