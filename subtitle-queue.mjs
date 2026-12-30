@@ -283,7 +283,7 @@ function stamp(ms) {
     return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)},${pad(ms % 1000, 3)}`;
 }
 
-function inspect(path, index, autoSelect) {
+export function inspect(path, index, autoSelect) {
     const file = lstatSync(path);
     if (!file.isFile() || !videoExtensions.has(extname(path).toLowerCase())) throw new Error('Filmdatei erwartet.');
     const info = JSON.parse(command(ffprobe, ['-v', 'error', '-show_entries',

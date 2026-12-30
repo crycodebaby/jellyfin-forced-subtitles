@@ -22,7 +22,7 @@ Werte **bestanden**, **fehlgeschlagen** und **übersprungen** getrennt aus. Repr
 | `auto.test.mjs` | Ordnersuche mit 1.001 Testdateien, Übergabe in 126 Gruppen, Sperren, Pause, Prozessabbruch und Fortsetzung | Der Lasttest simuliert die nachgelagerte Filmverarbeitung. Der Absturztest beendet den Koordinator während einer simulierten Modellabfrage. |
 | `queue.test.mjs`, `safety.test.mjs` | UI-Start, geschützte Dateien, Änderungen während der Prüfung und Wiederherstellung | Isolierte Testordner. Der positive FFmpeg-Fall erfordert FFmpeg. |
 | `monitor.test.mjs` | Titelsuche, Filter, Editor-Sprung über 24 Stunden, Bearbeitungskonflikte, schreibgeschützte Vorschau und Pause nach erneutem Öffnen | Windows-Formular mit synthetischen Filmaufträgen. Die Gestaltung bei verschiedenen Bildschirmgrößen separat prüfen. |
-| `scenes.test.mjs` | Validierung der Eingangsdaten, zeitliche Zuordnung von Treffern, Isolation und Bereinigung nach einem Fehler | Simulierte Medienprogramme und Analyse. Echte Szenen separat ausführen. |
+| `scenes.test.mjs` | Tonspurauswahl, neun Referenzklassen, Zeitgrenzen, Audit, Summen, Abbruch und Bereinigung | Simulierte Medienprogramme und Analyse. Echte Hörproben separat ausführen. |
 | `pipeline.test.mjs` | Echte FFmpeg-Verarbeitung, Vulkan-Whisper, Ausfall und Wiederaufnahme mit gespeicherter Transkription | JFK-Sprachprobe mit simulierter Ollama-Antwort. Ohne lokale Komponenten wird der Test übersprungen. |
 | `benchmark.test.mjs` | Auswertung von Messreihen | Kein Nachweis der Geschwindigkeit auf einer bestimmten GPU |
 | `release.test.mjs` | Offline-Setup, Integrität, SRT-Fehler, Zeitmarken bis 48 Stunden | Synthetische Pakete. Für den Rundlauf mit FFmpeg muss die ausführbare Datei verfügbar sein. |
@@ -64,6 +64,12 @@ Speichere eine lokale JSON-Datei als `manifest.json` außerhalb des Git-Projekts
 | `song` | Gesang, als Musik eingestuft |
 | `instrumental` | Instrumentalmusik. Eine explizite Musikklassifikation und das Ausbleiben jeder Zeile getrennt zählen. |
 | `speechOverMusic` | Fremdsprachige Rede über Musik mit deutschem Vorschlag |
+| `silence` | Stille ohne Dialog |
+| `noise` | Umgebungsgeräusch ohne Dialog, etwa Straße oder Raumton |
+| `germanOverNoise` | Deutsche Rede über Geräuschen, kein fremdsprachiger Vorschlag |
+| `foreignOverNoise` | Fremdsprachige Rede über Geräuschen mit deutschem Vorschlag |
+
+Prüfe zuerst die gewählte Spur am Ton. `stream` ist der absolute FFprobe-Index, einschließlich davor liegender Video- und Untertitelstreams. Frage bei Mehrdeutigkeit gezielt nach der deutschen Hauptspur. Der Szenentest extrahiert genau den angegebenen Stream und mischt ihn auf 16 kHz mono. Er prüft weder die automatische Vorauswahl noch die ursprünglichen Einzelkanäle.
 
 ```powershell
 node tools/scene-test.mjs "D:/Test/manifest.json"
@@ -74,19 +80,25 @@ Der Lauf extrahiert die Tonspur und verarbeitet sie mit Whisper und dem eingeste
 | Ergebnis | Bedeutung |
 | --- | --- |
 | `hit` | Im fremdsprachigen Referenzfenster gibt es einen zeitlich passenden fremdsprachigen Vorschlag mit deutschem Text. |
-| `falseAlarm` | Ein solcher Vorschlag liegt in einem Fenster für Deutsch, Gesang oder Instrumentalmusik. |
+| `falseAlarm` | Ein solcher Vorschlag liegt in einem Fenster ohne erwarteten Untertitel, auch bei Stille, Geräusch oder deutscher Rede über Lärm. |
 | `review` | Mindestens eine passende Zeile erfordert eine Prüfung und kein vorrangiges Ergebnis liegt vor. |
-| `miss` | Im fremdsprachigen Fenster wurden alle passenden Zeilen als deutsch eingestuft. |
+| `miss` | Mindestens eine Zeile im fremdsprachigen Fenster wurde als deutsch eingestuft und kein vorrangiges Ergebnis liegt vor. |
 | `correctGerman` | Im deutschen Fenster wurden alle passenden Zeilen als deutsch eingestuft. |
 | `correctMusic` | Die passende Zeile wurde im Fenster für Gesang oder Instrumentalmusik als Musik eingestuft. |
 | `dialogAsMusic` | Eine Zeile im Sprachfenster wurde als Musik eingestuft. |
 | `musicAsGerman` | Eine Zeile im Musikfenster wurde als deutsche Rede eingestuft. |
-| `noSpeech` | Keine passende Zeile, unabhängig von der Referenzsprache. Bei erwartetem Dialog auch als Auslassung untersuchen. |
+| `correctSilence`, `correctNoise` | Eine explizite Markierung `silence` bzw. `noise` stimmt mit der Referenz überein. |
+| `nonSpeechAsGerman` | In Stille oder Geräusch wurde deutsche Rede erkannt. Dabei entstand kein direkter Untertitel. |
+| `dialogAsNonSpeech` | Im Sprachfenster wurde eine Zeile als Stille oder Geräusch markiert. |
+| `wrongSound` | Stille, Geräusch oder Musik wurden untereinander verwechselt. |
+| `noSpeech` | Keine zeitlich passende Zeile. Bei erwartetem Dialog als Auslassung untersuchen. Bei Geräusch und Stille fehlt ein positiver Klassenbeleg. |
 | `errors` | Anzahl technischer Fehler bei Szenen oder im Lauf. Betroffene Szenen gesondert nachprüfen. |
 
 Die Auswertung erfolgt pro Fenster. Seit der Erweiterung um Musik müssen sich Zeile und Referenzfenster mindestens 100 Millisekunden und mindestens um die Hälfte des kürzeren Intervalls überdecken. Ein kürzeres Fenster kann damit keinen Treffer erzielen. Die ursprüngliche Messreihe verlangte nur die relative Zeitüberdeckung.
 
-Bei Mischfällen erhält das erste vorhandene Ergebnis dieser Reihenfolge Vorrang — `falseAlarm`, `dialogAsMusic`, `musicAsGerman`, `miss`, `review`, `hit`, `correctGerman`, `correctMusic`. Fehlt eine passende Zeile, gilt `noSpeech`. Frühere Berichte zählten Treffer vor offenen Fällen. Vergleiche die Einzelzeilen. `pendingRows` erfasst offene Zeilen einschließlich solcher außerhalb der markierten Fenster. `auditHolds` zählt negative Modellurteile. Ein offener Eintrag lässt die strenge Prüfung scheitern.
+Bei Mischfällen gilt die Reihenfolge `falseAlarm`, `dialogAsMusic`, `dialogAsNonSpeech`, `musicAsGerman`, `nonSpeechAsGerman`, `wrongSound`, `miss`, `review`, dann passende Entscheidungen. Vergleiche alle Einzelzeilen in `cueResults`. Ein Fenster zählt einmal, selbst wenn es mehrere Fehler enthält. `pendingRows` erfasst offene Zeilen auch außerhalb der Fenster. `auditHolds` erfasst negative Modellurteile unabhängig von Status und Lesewarnungen. Der Worker setzt solche Zeilen über `applyAudit` bereits auf `unclear`. Die isolierte Sperre schützt auch bei widersprüchlichen Prüfdaten.
+
+Die aktuelle Analyse erzeugt keine eigenen Zeilenstatus `noise` oder `silence`. Die Auswertung unterstützt sie als explizite Prüfdaten und testet sie synthetisch. Der Sprachcode `zxx` und Hinweise wie „[Lärm]“ bleiben bei `unclear` zur Prüfung offen. Weder ein leerer Entwurf noch ein fehlender Sprachhinweis von YAMNet bestätigt die Geräuschklasse.
 
 Bei laufendem lokalem Modell prüft `node tools/qa-challenge.mjs` zehn synthetische Übersetzungen in zwei Reihenfolgen. Es gelten dieselben Backend-Variablen wie beim Worker. Pro Reihenfolge erwartet der Test fünf Sperren und fünf akzeptierte Kontrollzeilen. Exitcode 2 bedeutet eine Abweichung. Das ist ein Texttest ohne Whisper und ohne Filmzugriff.
 
@@ -100,11 +112,11 @@ node tools/scene-test.mjs "D:/Test/manifest.json" --strict
 | --- | --- |
 | 0 | Regulär lief der Test ohne technischen Fehler. Mit `--strict` bestand zusätzlich die automatische Prüfung. |
 | 1 | Aufruf oder Verarbeitung fehlgeschlagen. Prüfe den Fehler, bevor du die Fälle fachlich bewertest. |
-| 2 | Nur mit `--strict`. Eine Zeile oder ein Fenster weicht von der Erwartung ab, eine Zeile ist mehreren Fenstern zugeordnet, ein Vorschlag liegt außerhalb aller Fenster oder es gibt Lesewarnungen. |
+| 2 | Nur mit `--strict`. Abweichung, Mehrfachzuordnung, Vorschlag außerhalb aller Fenster, Lesewarnung, offene Zeile oder negatives Prüfurteil. |
 
 `audioModelDigest` kennzeichnet die Gewichte der [Musikerkennung](MUSIC.md). Ein leerer Wert bedeutet einen Lauf ohne akustische Musikprüfung. `readingWarnings` enthält pro Szene die Zeilen-IDs und im Gesamtergebnis deren Anzahl. Sie zählen getrennt von `review`, weil auch echte Treffer für die verfügbare Zeit zu lang sein können. Ein technisch gültiges SRT beweist weder korrekte Übersetzung noch Lesbarkeit.
 
-Die strenge Prüfung akzeptiert bei Fenstern und zugeordneten Zeilen nur `hit`, `correctGerman` und `correctMusic`. Auch leere Instrumentalfenster und unmarkierte, eventuell berechtigte Vorschläge lösen daher eine Nachprüfung aus. Der Exitcode ersetzt keine sprachliche Freigabe.
+Die strenge Prüfung akzeptiert bei Fenstern und zugeordneten Zeilen nur `hit`, `correctGerman`, `correctMusic`, `correctNoise` und `correctSilence`. Auch leere Negativfenster lösen eine Nachprüfung aus. Technische Fehler haben in beiden Modi Vorrang. Der Exitcode ersetzt keine sprachliche Freigabe.
 
 ### Vergleich zweier Messberichte
 
@@ -114,14 +126,16 @@ Neuere Berichte enthalten zusätzlich die folgenden Felder. Bei älteren Läufen
 | --- | --- |
 | `workerDigest` | SHA-256 der verwendeten `subtitle-queue.mjs`. Bei einem reinen Vergleich der Gruppengröße sollte der Wert gleich bleiben. |
 | `batchSize` | Eingestellte Zahl der Audioabschnitte pro Whisper-Aufruf. Die letzte Gruppe kann kleiner sein. |
+| `scoringVersion`, `byReference` | Ab Wertung 2 die Fenster je Referenzklasse und Ergebnis. `failed` zählt betroffene Fenster einer fehlgeschlagenen Szene, `totals.errors` technische Fehler je Szene oder Lauf. Fehlende Ergebnisse einer ausgewerteten Klasse zählen null. |
 | `scenes[].reviewDigest` | SHA-256 über Zeitgrenzen, Original, Sprachhinweise, Einstufung, deutschen Text und Prüfgrund aller Zeilen. Laufpfade und Gruppen-IDs gehen nicht ein. |
 | `scenes[].lines` | Anzahl aller Zeilen der Prüfliste, einschließlich deutscher und unklarer Zeilen. |
 | `scenes[].outsideWindowDrafts` | Vorschläge ohne Zuordnung zu einem Referenzfenster. Jeden einzeln gegenhören. Auch ein echter, bisher unmarkierter Dialog kann darunter sein. |
 | `scenes[].outsideWindowRows` | Nicht zugeordnete Zeilen aller Klassen mit ID, Einstufung und Zeitangaben. |
 | `scenes[].multiWindowRows` | Zeilen, die mehreren Referenzfenstern zugeordnet wurden. Die Fensternummern beginnen bei 1. |
+| `scenes[].partialWindowRows` | Zugeordnete Zeilen mit Zeit außerhalb aller Referenzfenster, einschließlich Lücken. `outsideMs` ist der gesamte Überhang in Millisekunden. Er dient der manuellen Zeitkontrolle und ändert allein den Exitcode nicht. |
 | `scenes[].windows[].cueResults` | Einstufung, Ergebnis und Fensternummern je zugeordneter Zeile. Damit werden gemischte Ergebnisse sichtbar. |
 
-Bei gleichem `reviewDigest` sind die verglichenen Inhalte reproduzierbar. Eine identische Fehlübersetzung kann in beiden Läufen vorkommen. Für Aussagen über Qualität und Durchsatz zusätzlich Eingangston, Tonspur, Modellversion, Backend und Zeitfenster konstant halten.
+Ein gleicher `reviewDigest` bestätigt nur die oben aufgeführten Zeilenfelder. Das Audit-Urteil gehört aus Gründen der Vergleichbarkeit mit älteren Berichten nicht dazu. Prüfe `auditHolds`, die einzelnen Urteile in der lokalen Prüfliste `review.json` und die Rückgabecodes zusätzlich. Eine identische Fehlübersetzung kann in beiden Läufen vorkommen. Für Aussagen über Qualität und Durchsatz außerdem Eingangston, Tonspur, Modellversion, Backend und Zeitfenster konstant halten.
 
 ## Durchsatz messen
 

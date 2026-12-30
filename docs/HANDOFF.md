@@ -2,6 +2,16 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Szenenwertung 2 vom 30. Dezember 2026
+
+Auf Basis von `06b1cc5f` erweitert die [Szenenprüfung](TESTING.md#referenzfenster-auswerten) die fünf bisherigen Klassen um Stille, Umgebungsgeräusch sowie deutsche und fremdsprachige Rede über Geräuschen. Sie trennt auch Prüfurteile, Überhang und technisch ausgefallene Fenster. Am Worker wurde ausschließlich `inspect` für die Tests exportiert. Tonspurwahl, Filter, Caches, Entwürfe und Freigabe bleiben unverändert.
+
+- Isolierte Windows-Tests vorher 54 gezielt und 124 insgesamt, danach 61 gezielt und 131 insgesamt. Keine Fehler oder übersprungenen Tests. Vulkan, FFmpeg und SRT-Prüfung liefen real. Die Tests simulierten die Übersetzung.
+- Separater Vergleich der fünf bisherigen Klassen mit dem Ausgangsstand. Je Klasse ein leeres Fenster, fünf Einzelstatus und 25 geordnete Statuspaare ohne Audit. In allen 155 Fällen stimmten die bisherigen Ergebnisfelder und beide Rückgabecodes überein. Das isolierte negative Audit wechselt gezielt von streng 0 auf 2.
+- `doctor --tools-only` und die YAMNet-Prüfung bestanden. Der vollständige Doctor erreichte Ollama nicht. Ein isolierter Testserver konnte nicht gestartet werden. Keine echte Modellantwort in diesem Vergleich.
+- [Vier Audiokontrollen](SCENE-RESULTS.md#geräuschkontrollen-am-30-dezember-2026) mit und ohne YAMNet ergaben dieselben offenen Punkte. Rauschen führte mit simulierter Übersetzung zum Fehlalarm, Stille zur Prüfung. Beide strengen Läufe meldeten Code 2.
+- Nächster Versuch mit unveränderter Tonbasis und echter lokaler Übersetzung. Anschließend die [unabhängige Hörreferenz](EVALUATION.md#feste-prüffälle-für-den-nächsten-hörvergleich) vor der Ausgabe markieren. Keine Erkennungsregel aus der kleinen Stichprobe ableiten.
+
 ## Zusammenführung vom 30. Dezember 2026
 
 Die Windows-Entwicklung und der frühere Zweig für die Startprüfung sind zusammengeführt. Vor dem Arbeiten auch unversionierte Änderungen prüfen. Ausschließlich in einer separaten Kopie testen. Bestehende Installationen, Entwürfe und pausierte Warteschlangen bleiben unangetastet.

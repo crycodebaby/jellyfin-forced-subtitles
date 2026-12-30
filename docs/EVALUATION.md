@@ -9,7 +9,7 @@ Die zentrale Frage lautet, ob beim Ansehen einer deutschen Tonspur genau die ben
 1. Wähle einen zusammenhängenden Ausschnitt und die tatsächlich zu bewertende Tonspur. Vergib eine anonyme Kennung. Vermerke, ob mehrere Aufträge dieselbe Szene oder teilweise denselben Ton enthalten.
 2. Halte die Herkunft der Referenz fest. Direkt nach Ton und vor Sichtung der Programmausgabe markierte Dialoge bilden eine unabhängige Hörreferenz. Vorhandene Untertitel können kürzen, umformulieren oder andere Schnittfassungen abbilden. Markiere sie als Vergleichsquelle und überprüfe die zeitliche Übereinstimmung. Eine Auswahl nach vorhandenen Whisper-Zeilen eignet sich zur Fehlersuche und für Wiederholungstests.
 3. Notiere für jede Äußerung Zeit, erwartete Sprache, Kernaussage und erforderliche Untertitelung. Bei einem gemischten Satz markiere den fremdsprachigen Teil. Kennzeichne unverständliche oder nicht sicher übersetzbare Stellen als offen. Ein unklarer Referenzfall ist kein gesicherter Treffer oder Fehler.
-4. Halte deutsche Passagen, Musik, Geräusche und Stille separat fest. Das [Szenenmanifest](TESTING.md#referenzfenster-auswerten) unterscheidet deutsche und fremdsprachige Rede, Gesang, Instrumentalmusik und fremdsprachige Rede über Musik. Dokumentiere Stille und Geräusche zusätzlich, da das Manifest dafür keine eigene Referenzklasse bietet.
+4. Halte deutsche Passagen, Musik, Geräusche und Stille separat fest. Das [Szenenmanifest](TESTING.md#referenzfenster-auswerten) unterscheidet auch `silence`, `noise`, `germanOverNoise` und `foreignOverNoise`. Notiere zusätzliche Merkmale wie Flüstern, mehrere Stimmen oder eine vorhandene Einblendung im Hörprotokoll.
 5. Friere die Referenz vor dem Vergleich ein. Sobald eine Szene zur Fehlerkorrektur genutzt wurde, führe sie als Entwicklungsbeispiel weiter. Nutze für eine unabhängige Kontrolle zusätzlich bisher ungesehene Szenen.
 
 ## Was gezählt wird
@@ -22,7 +22,24 @@ Die zentrale Frage lautet, ob beim Ansehen einer deutschen Tonspur genau die ben
 | Übersetzung | Prüfe Kernaussage, Namen, Titel, Verneinung, Zahlen und Anrede am Original. | Eine abweichende Wortwahl kann sinngemäß richtig sein. |
 | Darstellung | Prüfe Anfang, Ende, Lesedauer, Zeilenumbruch und Überschneidungen im Zielplayer. | Eine formal lesbare SRT kann im Bild zu früh verschwinden. |
 
-Das Fensterergebnis kann zusätzliche Befunde verdecken. Ein direkter Treffer überstimmt beispielsweise einen zweiten unklaren Eintrag im selben Fenster. Beurteile für die Satzwertung deshalb alle enthaltenen Zeilen in `cueResults`. Ordne dasselbe Satzfragment nur einmal als Beleg zu. Wenn eine Zeile mehrere selbstständige Aussagen enthält, dokumentiere die Zuordnung zu jeder Aussage.
+Das Fensterergebnis kann zusätzliche Befunde verdecken. Ein Prüffall hat beispielsweise Vorrang vor einem gleichzeitigen Treffer. Beurteile für die Satzwertung deshalb alle enthaltenen Zeilen in `cueResults`. Ordne dasselbe Satzfragment nur einmal als Beleg zu. Wenn eine Zeile mehrere selbstständige Aussagen enthält, dokumentiere die Zuordnung zu jeder Aussage.
+
+## Feste Prüffälle für den nächsten Hörvergleich
+
+Die folgenden Fälle bilden einen Prüfplan. Als unabhängige Hörreferenz zählen nur vor der Auswertung gehörte, freigegebene Beispiele mit festgehaltenen Zeiten. Verwende pro Tonquelle eine gemeinsame Gruppen-ID für alle Fassungen, Kanäle und Mischungen. Halte eine zweite, ungenutzte Gruppe für die Kontrolle zurück. Die [synthetischen Kontrollen](SCENE-RESULTS.md#geräuschkontrollen-am-30-dezember-2026) bleiben Entwicklungsmaterial.
+
+| Fall | Vorgabe | Gegenprobe |
+| --- | --- | --- |
+| H01 | Deutsche Rede mit fremdem Eigennamen | Keine Übersetzung des Namens |
+| H02 | Fremde Antwort von 1, 3 bzw. 5 Sekunden | Wortlaut, Verneinung und Anrede gegenhören |
+| H03 | Deutscher Satz mit fremder Klausel vor und nach Sekunde 20 | Teilfenster einzeln, Satzanschluss und Dubletten gemeinsam prüfen |
+| H04 | Geflüsterte Antwort im Straßenlärm, deutsche Kontrollzeile im selben Lärm | Kurzen notwendigen Dialog und deutschen Kontext auseinanderhalten |
+| H05 | Überlappende Stimmen in zwei Sprachen | Beide Sprecher im Hörprotokoll, keine doppelten Zeitfenster im Manifest |
+| H06 | Stille, Raumton und Straße jeweils allein | Kein Text, explizite Markierung, Prüffall oder Fehldialog getrennt zählen |
+| H07 | Gesang, Instrumentalteil und gesprochener Einwurf über Musik | Gesang nicht als Dialog übernehmen, Einwurf erhalten |
+| H08 | Absichtlich unübersetzte Äußerung und bereits eingeblendete Übersetzung | Redaktionell entscheiden, ob ein zusätzlicher Untertitel nötig ist |
+
+Halte lokal je Fall Gruppen-ID, Fassung, absoluten Streamindex, Rohbeginn und -ende in ms, Sprache, Aussage, Untertitelbedarf und Unsicherheit fest. Friere die Datei per SHA-256 vor der ersten Analyse ein. Trenne bei H08 den Sprachbefund vom redaktionellen Bedarf. Die neun Klassen bilden diese Absicht allein nicht ab. Ergänze nach dem Lauf separat Zeilen-IDs, Abweichungen von Beginn und Ende, Lesedauer, Korrekturzeit und Entscheidung. Prüfe auch Sprünge, Satzenden, Zeilenumbrüche sowie alle nicht oder nur teilweise zugeordneten Vorschläge.
 
 ## Musik und Dialog auseinanderhalten
 

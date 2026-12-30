@@ -9,7 +9,21 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const digest = value => createHash('sha256').update(value).digest('hex');
 const whisper = 'ggml-large-v3-turbo-q5_0.bin';
-const labels = new Set(['german', 'foreign', 'song', 'instrumental', 'speechOverMusic']);
+const expectedStatus = new Map([
+    ['german', 'german'], ['foreign', 'foreign'], ['song', 'music'], ['instrumental', 'music'],
+    ['speechOverMusic', 'foreign'], ['silence', 'silence'], ['noise', 'noise'],
+    ['germanOverNoise', 'german'], ['foreignOverNoise', 'foreign'],
+]);
+const correct = new Map([
+    ['foreign', 'hit'], ['german', 'correctGerman'], ['music', 'correctMusic'],
+    ['silence', 'correctSilence'], ['noise', 'correctNoise'],
+]);
+const pending = new Set(['unclear', 'overlap']);
+// Keep error precedence and counter names in sync. An empty window is never
+// evidence that an acoustic category was positively identified.
+const priority = ['falseAlarm', 'dialogAsMusic', 'dialogAsNonSpeech', 'musicAsGerman',
+    'nonSpeechAsGerman', 'wrongSound', 'miss', 'review', ...correct.values()];
+const accepted = new Set(correct.values());
 const bin = process.env.JFS_FFMPEG_DIR || join(process.env.ProgramFiles || '', 'Jellyfin', 'Server');
 
 export function validateManifest(list) {
@@ -25,7 +39,7 @@ export function validateManifest(list) {
         let last = 0;
         for (const row of windows) {
             if (!Array.isArray(row) || row.length !== 3 || !Number.isFinite(row[0]) || !Number.isFinite(row[1]) ||
-                row[0] < last || row[0] >= row[1] || row[1] > seconds || !labels.has(row[2])) {
+                row[0] < last || row[0] >= row[1] || row[1] > seconds || !expectedStatus.has(row[2])) {
                 throw new Error('Zeitfenster in Szene ' + (i + 1) + ' müssen aufsteigend, getrennt und im Ausschnitt liegen.');
             }
             last = row[1];
@@ -34,37 +48,49 @@ export function validateManifest(list) {
     return list;
 }
 
-function classify(expected, status) {
-    const music = expected === 'song' || expected === 'instrumental';
-    const foreign = expected === 'foreign' || expected === 'speechOverMusic';
-    if (status === 'music') return music ? 'correctMusic' : 'dialogAsMusic';
-    if (status === 'foreign') return foreign ? 'hit' : 'falseAlarm';
-    if (status === 'german') return music ? 'musicAsGerman' : foreign ? 'miss' : 'correctGerman';
-    return 'review';
+function classify(target, status) {
+    if (pending.has(status)) return 'review';
+    if (status === target) return correct.get(status);
+    if (status === 'foreign') return 'falseAlarm';
+    if (status === 'german') {
+        if (target === 'foreign') return 'miss';
+        return target === 'music' ? 'musicAsGerman' : 'nonSpeechAsGerman';
+    }
+    if (target === 'foreign' || target === 'german') {
+        return status === 'music' ? 'dialogAsMusic' : 'dialogAsNonSpeech';
+    }
+    return 'wrongSound';
 }
 
 // Require half of the shorter interval. A stray timestamp touching a boundary
 // must not turn a missed line into a hit. This scores detection, not semantics.
 export function scoreScene(windows, rows) {
     if (!Array.isArray(rows) || rows.some(c => !Number.isFinite(c?.start) || !Number.isFinite(c.end) ||
-        c.start < 0 || c.end <= c.start || !['foreign', 'german', 'unclear', 'overlap', 'music'].includes(c.status) ||
-        (c.status === 'foreign' && (typeof c.de !== 'string' || !c.de.trim())))) {
+        c.start < 0 || c.end <= c.start || (!correct.has(c.status) && !pending.has(c.status)) ||
+        (c.status === 'foreign' && (typeof c.de !== 'string' || !c.de.trim())) ||
+        (['noise', 'silence'].includes(c.status) && c.de != null && (typeof c.de !== 'string' || c.de.trim())))) {
         throw new Error('Ungültige Prüfdaten.');
     }
     const matched = new Map();
+    const covered = new Map();
     const results = windows.map(([from, to, expected], index) => {
-        if (!labels.has(expected)) throw new Error('Unbekannte Referenzklasse.');
+        const target = expectedStatus.get(expected);
+        if (!target) throw new Error('Unbekannte Referenzklasse.');
         const a = from * 1000, b = to * 1000;
-        const cues = rows.filter(c => Math.min(b, c.end) - Math.max(a, c.start) >=
-            Math.max(100, Math.min(b - a, c.end - c.start) / 2));
+        const cues = rows.filter(c => {
+            const overlap = Math.min(b, c.end) - Math.max(a, c.start);
+            // Manifest windows are disjoint. Include even sub-threshold portions
+            // here so only time outside the entire reference counts as overhang.
+            if (overlap > 0) covered.set(c, (covered.get(c) ?? 0) + overlap);
+            return overlap >= Math.max(100, Math.min(b - a, c.end - c.start) / 2);
+        });
         const cueResults = cues.map(c => {
             if (!matched.has(c)) matched.set(c, []);
             const windowNumbers = matched.get(c);
             windowNumbers.push(index + 1);
-            return { id: c.id, status: c.status, result: classify(expected, c.status), windowNumbers };
+            return { id: c.id, status: c.status, result: classify(target, c.status), windowNumbers };
         });
         // A partial hit cannot hide another pending or missed line.
-        const priority = ['falseAlarm', 'dialogAsMusic', 'musicAsGerman', 'miss', 'review', 'hit', 'correctGerman', 'correctMusic'];
         const result = priority.find(name => cueResults.some(c => c.result === name)) ?? 'noSpeech';
         return { from, to, expected, result, cueIds: cues.map(c => c.id), cueResults };
     });
@@ -72,11 +98,14 @@ export function scoreScene(windows, rows) {
         ({ id, status, from: start / 1000, to: end / 1000 }));
     const multiWindowRows = Array.from(matched, ([cue, windowNumbers]) => ({ id: cue.id, windowNumbers }))
         .filter(row => row.windowNumbers.length > 1);
+    const partialWindowRows = Array.from(matched.keys(), c => ({
+        id: c.id, status: c.status, outsideMs: Math.round(c.end - c.start - covered.get(c)),
+    })).filter(row => row.outsideMs > 0);
     const readingWarnings = rows.filter(c => c.status === 'foreign' &&
         (c.de.length > 20 * (c.end - c.start) / 1000 || c.de.length > 84 || !!c.reason)).map(c => c.id);
     const auditHolds = rows.filter(c=>c.audit && c.audit !== 'ok').map(c=>c.id);
-    const pendingRows = rows.filter(c=>['unclear','overlap'].includes(c.status)).map(c=>c.id);
-    return { windows: results, outsideWindowRows, multiWindowRows, readingWarnings, auditHolds, pendingRows,
+    const pendingRows = rows.filter(c => pending.has(c.status)).map(c => c.id);
+    return { windows: results, outsideWindowRows, multiWindowRows, partialWindowRows, readingWarnings, auditHolds, pendingRows,
         outsideWindowDrafts: outsideWindowRows.filter(c => c.status === 'foreign').length };
 }
 
@@ -87,9 +116,9 @@ export function score(windows, rows) {
 export function exitCode(metrics, strict) {
     if (metrics.totals.errors) return 1;
     if (!strict) return 0;
-    const correct = new Set(['hit', 'correctGerman', 'correctMusic']);
-    return metrics.scenes.some(s => s.outsideWindowDrafts || s.multiWindowRows.length || s.readingWarnings?.length || s.pendingRows?.length ||
-        s.windows.some(w => !correct.has(w.result) || w.cueResults.some(c => !correct.has(c.result)))) ? 2 : 0;
+    return metrics.scenes.some(s => s.outsideWindowDrafts || s.multiWindowRows.length || s.readingWarnings?.length ||
+        s.pendingRows?.length || s.auditHolds?.length ||
+        s.windows.some(w => !accepted.has(w.result) || w.cueResults.some(c => !accepted.has(c.result)))) ? 2 : 0;
 }
 
 function execute(cwd, command, args, timeout) {
@@ -121,14 +150,22 @@ function analyze(dir, scene, index, entry) {
     writeFileSync(join(dir, input), JSON.stringify([{ path: clip, audioStreamIndex: 0, skipExisting: true }]));
     const child = execute(dir, process.execPath, ['subtitle-queue.mjs', 'analyze', input, status]);
     const report = existsSync(join(dir, status)) && read(join(dir, status));
-    const item = report?.items?.[0];
-    if (report.running === false && item?.path === clip && item.error?.startsWith('Keine Sprache erkannt.')) {
+    if (!report) throw new Error(child.stderr.slice(-500) || 'Statusbericht fehlt.');
+    if (child.status !== 0 && child.status !== 1) throw new Error('Analyseprozess abgebrochen, Exit ' + child.status);
+    const item = report.items?.[0];
+    // The single-item worker reports an empty transcription as an open job.
+    // A stopped process or a separate technical error is not an empty result.
+    const openJob = report.error?.startsWith('1 Auftrag/Aufträge offen.');
+    const emptyJob = (child.status === 0 && !report.error) || (child.status === 1 && openJob);
+    if (emptyJob && report.running === false && !report.stopped && item?.path === clip &&
+        item.error?.startsWith('Keine Sprache erkannt.')) {
         entry.lines = 0;
         return scoreScene(scene.windows, []);
     }
     if (child.status !== 0 || report.running !== false || report.stopped || report.error || item?.path !== clip ||
         item.error || item.percent !== 100 || !item.folder || dirname(item.folder) !== join(dir, 'runs', 'queue')) {
-        throw new Error(item?.error || report.error || child.stderr.slice(-500) || 'Analyse unvollständig.');
+        throw new Error(report.stopped ? 'Analyse abgebrochen.' :
+            (!openJob && report.error) || item?.error || report.error || child.stderr.slice(-500) || 'Analyse unvollständig.');
     }
     entry.folder = relative(dir, item.folder);
     const rows = read(join(item.folder, 'review.json'));
@@ -154,10 +191,10 @@ export function run(list, base = root) {
     const parent = join(base, 'runs', 'scenes');
     mkdirSync(parent, { recursive: true });
     const dir = mkdtempSync(join(parent, 'test-'));
-    const totals = { hit: 0, review: 0, miss: 0, falseAlarm: 0, correctGerman: 0, correctMusic: 0,
-        dialogAsMusic: 0, musicAsGerman: 0, noSpeech: 0, errors: 0, outsideWindowDrafts: 0, readingWarnings: 0,
-        auditHolds: 0, pendingRows: 0 };
-    const metrics = { whisper, batchSize: Number(process.env.JFS_BATCH_SIZE ?? 16),
+    const totals = { ...Object.fromEntries(priority.map(name => [name, 0])), noSpeech: 0, errors: 0,
+        outsideWindowDrafts: 0, readingWarnings: 0, auditHolds: 0, pendingRows: 0 };
+    const byReference = {};
+    const metrics = { scoringVersion: 2, byReference, whisper, batchSize: Number(process.env.JFS_BATCH_SIZE ?? 16),
         workerDigest: digest(readFileSync(join(base, 'subtitle-queue.mjs'))),
         audioModelDigest: existsSync(join(root,'tools','music','yamnet.onnx')) ?
             digest(readFileSync(join(root,'tools','music','yamnet.onnx'))) : null,
@@ -183,10 +220,16 @@ export function run(list, base = root) {
                 totals.readingWarnings += entry.readingWarnings?.length ?? 0;
                 totals.auditHolds += entry.auditHolds?.length ?? 0;
                 totals.pendingRows += entry.pendingRows?.length ?? 0;
-                for (const window of entry.windows) totals[window.result]++;
             } catch (error) {
                 totals.errors++;
                 entry.error = error.message;
+            }
+            // Count failed reference windows separately from successful empty ones.
+            for (const [j, [,, label]] of scene.windows.entries()) {
+                const counts = byReference[label] ??= {};
+                const result = entry.windows?.[j].result ?? 'failed';
+                counts[result] = (counts[result] ?? 0) + 1;
+                if (result !== 'failed') totals[result]++;
             }
             entry.elapsedMs = Math.round(performance.now() - start);
             metrics.scenes.push(entry);
