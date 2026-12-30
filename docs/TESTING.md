@@ -22,6 +22,41 @@ Der letzte Befehl verwendet ausschließlich die gespeicherten JSON-Dateien des [
 
 `listeningGaps` liefert dem lokalen Prüfer die Lücken zwischen allen ursprünglichen Workerzeilen einschließlich Randzeiten. Überlappungen zählen einmal. Die aktivitätsgestützten Teilintervalle bleiben von nicht gemessener Zeit getrennt. Musik und zurückgestellte Zeilen gelten als vorhandene Zeilen. Unter ihnen verborgene Sprache ist mit dieser Methode nicht erkennbar. `workerGapMs` misst den ursprünglichen Leerraum, `shiftedGapMs` den zusätzlichen Leerraum nach Zeitverschiebungen. Beide unterscheiden sich von `draftGapMs`, das ausschließlich notwendige Referenzzeit ohne direkte Einblendung zählt. Die Ausgabe des Berichts enthält nur Summen und Prüfsummen.
 
+### Sprachwechsel innerhalb einer Zeile und Zeitbezug
+
+```powershell
+node --test tests/studio-embedded.test.mjs tests/studio-aspect.test.mjs tests/studio-provenance.test.mjs tests/studio-ui.test.mjs
+node --test "--test-name-pattern=^optional switch decision crosses" tests/studio-state.test.mjs
+node tools/studio-dialog-report.mjs $versuchsordner $vorherGesicherterHash dialog-v2
+```
+
+Der Bericht ohne Versionsargument bleibt bei V1. V2 bindet zusätzlich `studio-turns.mjs` in den Konfigurationshash ein. Alle sechs neuen Referenzen sind synthetisch und durch je einen SHA-256-Wert im Modul fixiert. Verschiedene Prüfer entwarfen die Texte und Zeitmarken ohne Kenntnis der zu prüfenden Regel. Erwartung, Kennung und Szenentyp gelangen nur zur Auswertung. Die Gruppen sind jetzt bekannt. Für weitere Blindproben neue Daten verwenden.
+
+**Übersehene Äußerungen.** 32 Fälle belegen jeweils die ganze Workerzeile. Die Lückenprüfung sieht daher keinen freien Zeitraum. Von acht als Deutsch eingestuften Zeilen mit fremdem Dialog stehen zwei zur Pflichtprüfung an, bei acht deutschen Kontrollen ebenfalls zwei. Alle sieben positiven und neun negativen Musikzeilen haben schon einen Prüfgrund. Sprachaktivität ab dem vorhandenen Wert 0,42 als zusätzlicher Auslöser würde alle sechs übrigen positiven und alle sechs übrigen negativen Deutschzeilen erfassen. Deshalb verworfen. Bei zwei Paaren sind die Beobachtungen trotz verschiedener Hörvorgaben identisch.
+
+V1 und V2 erzeugen für diese 32 Fälle keine Einblendung. Von 16 notwendigen Äußerungen in 15 Zeilen erreichen sechs mit 2.465 von 7.300 ms keine Pflichtprüfung, darunter drei von sechs Antworten bis einschließlich 200 ms. Die optionale Textsuche findet hier keine weitere Zeile. Das Aktivitätsraster allein lässt 1.490 ms der Referenz unbedeckt. Auf 14 bereits prüfpflichtigen Zeilen begrenzen die Aktivitätsbereiche die Suche von 49.260 auf 25.220 ms. Sie enthalten dort alle 4.235 ms Referenz, aber 16 der 24 Teilbereiche enthalten keinen gesuchten Dialog. Bei acht eindeutigen Zuordnungen beginnen die Bereiche 5 bis 360 ms zu früh und enden 0 bis 370 ms zu spät. Dies sind Abweichungen künstlicher Suchfenster. Eine kürzere tatsächliche Hörzeit oder bessere Untertitelgrenzen sind damit nicht belegt.
+
+**Freiwilliger Filter.** Alle Sprachcodes der beiden Textgruppen lauten Deutsch. Die vorherige Pflichtprüfung markiert hier keine Zeile. Die breite Wortsuche trifft auch den deutschen Imperativ „Tu es jetzt!“. Die engere Suche erscheint nur als Filter. Eine unmarkierte Worterwähnung wie der Titel „Ça va“ kann auch hier einen Fehlalarm erzeugen. Die letzte Tabellenzeile schließt alle Beispiele mit einem bereits bekannten, durch Satzzeichen getrennten Textteil aus.
+
+| Textgruppe | Gefunden bei nötigem Dialog | Fehlhinweise auf Kontrollen | Markiert bei offenem Kontext |
+|---|---:|---:|---:|
+| Erste Gruppe | 6/25 | 0/23 | 0/8 |
+| Zweite Gruppe | 4/20 | 0/20 | 0/8 |
+| Davon ohne bekannte Textteile | 2/11 | 0/15 | 0/2 |
+
+**Übersetzung.** Bei 26 fehlerhaften und 26 korrekten neuen Umschreibungen warnt V1 in 12 bzw. 13 Fällen. Die breite Satzteilregel erhöht beides auf 18 bzw. 19. Von vier unklaren Paaren markiert jede Variante eines. Der Zusatzalarm bei „Non, ce n’est pas la peine.“ ist reproduzierbar. Auch ein freier Abgleich zeitlicher Verneinungen scheitert an Mengenangaben wie „nicht mehr als zwanzig Grad“. Beide Varianten bleiben im Testbereich.
+
+V2 ergänzt nur einen Hinweis bei kurzen, parallel gebauten Aussagen oder Antworten. Für die strengere Auswertung entfallen alle bereits in früheren Übersetzungsgruppen vorkommenden französischen Quelltexte, auch bei anderer deutscher Übersetzung. Dazu werden Großschreibung, Leerzeichen und Interpunktion vereinheitlicht. Ein Paar zählt je Variante höchstens einmal. Die Zeilen mit eingeschränkter Auswahl sind Teilmengen.
+
+| Zeitbezug | Fehler markiert V1 → V2 | Fehlwarnungen V1 → V2 | Unklar markiert V1 → V2 |
+|---|---:|---:|---:|
+| Erster Satz | 15 → 20 von 36 | 7 → 7 von 36 | 1 → 1 von 6 |
+| Ohne bekannte Quelltexte | 15 → 18 von 34 | 7 → 7 von 34 | 1 → 1 von 6 |
+| Zweiter Satz | 9 → 11 von 24 | 12 → 12 von 24 | 2 → 2 von 6 |
+| Ohne bekannte Quelltexte | 9 → 10 von 23 | 12 → 12 von 23 | 1 → 1 von 3 |
+
+Die 384 alten und neuen Textpaare durchlaufen zusätzlich beide Entwurfswege mit denselben simulierten Aktivitätswerten. Nur Hinweise und Version dürfen sich unterscheiden. Alle Übersetzungsvorschläge waren zuvor schon prüfpflichtig. Der WPF-Test mit echter Test-CLI beschränkt sich auf das Öffnen und Entscheiden in einer vorbereiteten temporären Datenbank. Die vorausgehende Analyse bekommt künstliche Messwerte. Keine Aussage zu echter ASR, Übersetzungsinferenz, privatem Filmmaterial oder zur Häufigkeit in der Bibliothek.
+
 ### Gegenprobe zu mehrteiliger Verneinung
 
 `node --test tests/studio-polarity.test.mjs` vergleicht die bisherige Warnung mit drei zusätzlichen Regeln auf unabhängig formulierten Textpaaren. Jede Spalte enthält die Warnungen der bisherigen Variante. Die beiden neuen Sätze sind durch getrennte SHA-256-Werte eingefroren. Vor der Übernahme musste die neue Regel weitere Fehler erkennen, ohne zusätzliche Warnungen auf richtigen Kontrollpaaren auszulösen.

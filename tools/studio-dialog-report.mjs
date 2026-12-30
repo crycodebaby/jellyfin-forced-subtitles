@@ -7,6 +7,7 @@ import { check, digest, indexById, interval, positive, receipt, sha256 } from '.
 import { evaluateV3 } from './scene-v3.mjs';
 import { replay } from './studio-replay.mjs';
 import { dialogDraft, dialogVersion } from './studio-dialog.mjs';
+import { turnsDraft, turnsVersion } from './studio-turns.mjs';
 
 const duration = r => r.end-r.start;
 const sumMs = rows => rows.reduce((ms,r)=>ms+duration(r),0);
@@ -85,7 +86,9 @@ export function dialogInventory(worker, studio, frames, durationMs) {
         unmeasuredMs:gaps.reduce((n,g)=>n+g.unmeasuredMs,0)};
 }
 
-export function compareDialog(dir,pin) {
+export function compareDialog(dir,pin,version=dialogVersion) {
+    check([dialogVersion,turnsVersion].includes(version));
+    const generate = version === turnsVersion ? turnsDraft : dialogDraft;
     const {current,measured} = replay(dir,pin);
     check(current.complete && current.origin === 'synthetic');
     const read = name => readFileSync(join(dir,name+'.json'));
@@ -97,14 +100,16 @@ export function compareDialog(dir,pin) {
         sha256(ref) === trial.pins.referenceHash);
     const {scenes,...header} = JSON.parse(worker);
     const baseline = JSON.parse(prior).scenes;
-    const generation = ['studio-dialog.mjs','studio-meaning.mjs'].map(file=>sha256(readFileSync(new URL(file,import.meta.url))));
-    header.configurationHash = digest([dialogVersion,trial.generationHash,generation,pin]);
+    const modules = ['studio-dialog.mjs','studio-meaning.mjs'];
+    if (version === turnsVersion) modules.push('studio-turns.mjs');
+    const generation = modules.map(file=>sha256(readFileSync(new URL(file,import.meta.url))));
+    header.configurationHash = digest([version,trial.generationHash,generation,pin]);
     const changes = [], inventory = [], totals = {srtChanged:0,rows:0,changedRows:0,shifted:0,withReason:0,
         all:transitionCounts(),translated:transitionCounts(),french:transitionCounts(),gaps:0,workerGapMs:0,shiftedGapMs:0,
         speechHintMs:0,unmeasuredMs:0,gapReferenceMs:0,hintReferenceMs:0,hintNegativeMs:0};
     for (const [i,scene] of scenes.entries()) {
         const old = baseline[i], frames = measured[i].frames;
-        const {rows,srt} = dialogDraft(scene.rows,frames,scene.durationMs);
+        const {rows,srt} = generate(scene.rows,frames,scene.durationMs);
         const counts = dialogInventory(scene.rows,rows,frames,scene.durationMs);
         for (const key of ['gaps','workerGapMs','shiftedGapMs','speechHintMs','unmeasuredMs','shifted','withReason']) {
             totals[key] += counts[key];
@@ -137,14 +142,14 @@ export function compareDialog(dir,pin) {
             totals.hintReferenceMs += hintMs;
         }
     }
-    return {version:dialogVersion,configurationHash:header.configurationHash,scenes:scenes.length,
+    return {version,configurationHash:header.configurationHash,scenes:scenes.length,
         baseline:current.totals,after:after.totals,totals,exitCode:after.exitCode};
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
     try {
-        check(process.argv.length === 4);
-        const result = compareDialog(process.argv[2],process.argv[3].toLowerCase());
+        check(process.argv.length === 4 || process.argv.length === 5);
+        const result = compareDialog(process.argv[2],process.argv[3].toLowerCase(),process.argv[4]);
         console.log(JSON.stringify(result));
         process.exitCode = result.exitCode;
     } catch {

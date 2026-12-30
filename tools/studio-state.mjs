@@ -9,10 +9,12 @@ import { check, digest, interval, validHash } from './scene-evidence.mjs';
 import { regular, snapshot, sourceHash, render, stageEdition } from './studio-source.mjs';
 import { studioDraft, displayLimit } from './studio-audio.mjs';
 import { dialogDraft, dialogVersion } from './studio-dialog.mjs';
+import { switchCandidates, turnsDraft, turnsVersion } from './studio-turns.mjs';
 import { readActivity } from './studio-activity.mjs';
 import { checkModelReceipt, isModelVerifier, localMetadata, receiptScope, simulatedModel } from './studio-provenance.mjs';
 
 const schema = 0x53545531;
+const generators = new Map([['baseline',studioDraft], [dialogVersion,dialogDraft], [turnsVersion,turnsDraft]]);
 const phases = {
     ready:'Ton und Sprachhinweise des abgeschlossenen Laufs prüfen.',
     analyzing:'Sprachaktivität und Zeitgrenzen werden geprüft.',
@@ -76,11 +78,12 @@ function publicState(job) {
     const detail = phase !== 'checked' ? phases[phase] : simulated ? 'Übersetzung simuliert. Keine Freigabe möglich.' :
         provenance !== 'verified' ? 'Nachweis der lokalen Modellantwort fehlt. Freigabe gesperrt.' : phases.checked;
     return { id, version, title, phase, rows, simulated, provenance, modelOrigin:origin,
+        ...(['review','checked'].includes(phase) && {switchCandidates:switchCandidates(rows)}),
         editedTranslations:job.modelEvidence?.editedTranslations ?? null, stream, label:'Ton ' + stream + ' · ' + id.slice(0,10),
         done, total, detail };
 }
 
-function prepareRows(review, durationMs) {
+export function prepareRows(review, durationMs) {
     return review.map((r,i) => {
         const include = r.status === 'foreign';
         const unclearGerman = r.status === 'german' &&
@@ -97,8 +100,8 @@ function prepareRows(review, durationMs) {
 
 // One durable transaction per visible transition. A version is also the
 // fencing token for asynchronous work. No I/O while holding a write lock.
-export function openStudio(base, observe = readActivity, { draftVersion = dialogVersion } = {}) {
-    check(['baseline', dialogVersion].includes(draftVersion));
+export function openStudio(base, observe = readActivity, { draftVersion = turnsVersion } = {}) {
+    check(generators.has(draftVersion));
     if (!existsSync(base)) create(base);
     regular(base, true);
     const temporary = realpathSync.native(tmpdir()) + sep;
@@ -125,13 +128,14 @@ export function openStudio(base, observe = readActivity, { draftVersion = dialog
         try {
             // Older clients ignore draftVersion. Fence their final analysis
             // write even if the client was already open when this job arrived.
-            if (job.version === 0 && current.draftVersion === dialogVersion) {
-                db.exec(`CREATE TRIGGER IF NOT EXISTS require_dialog_analysis_v1
+            if (job.version === 0 && current.draftVersion !== 'baseline') {
+                db.exec(`CREATE TRIGGER IF NOT EXISTS require_dialog_analysis_v2
                     BEFORE UPDATE OF state ON jobs
-                    WHEN json_extract(OLD.state,'$.draftVersion') = 'dialog-v1'
+                    WHEN json_extract(OLD.state,'$.draftVersion') IN ('dialog-v1','dialog-v2')
                     AND json_extract(OLD.state,'$.phase') = 'analyzing'
                     AND json_extract(NEW.state,'$.phase') IN ('review','checked')
-                    AND json_extract(NEW.state,'$.analyzedVersion') IS NOT 'dialog-v1'
+                    AND (json_extract(NEW.state,'$.analyzedVersion') IS NOT json_extract(OLD.state,'$.draftVersion')
+                        OR json_extract(NEW.state,'$.draftVersion') IS NOT json_extract(OLD.state,'$.draftVersion'))
                     BEGIN SELECT RAISE(ABORT,'dialog analysis required'); END;`);
             }
             const result = job.version === 0 ?
@@ -211,14 +215,14 @@ export function openStudio(base, observe = readActivity, { draftVersion = dialog
             // An unversioned job predates the dialog checks. Do not silently
             // change its algorithm on resume or after a source reimport.
             const version = job.draftVersion ?? 'baseline';
-            check(['baseline',dialogVersion].includes(version));
-            const generate = version === dialogVersion ? dialogDraft : studioDraft;
+            const generate = generators.get(version);
+            check(generate);
             const draft = generate(input.rows, frames, job.durationMs);
             const rows = prepareRows(draft.rows, job.durationMs);
             await current(job);
             return commit(job, rows.some(r => !r.reviewed) ? 'review' : 'checked',
                 { rows, activityHash:digest(frames), draftHash:digest(draft),
-                    ...(version === dialogVersion && {analyzedVersion:draft.version}) });
+                    ...(version !== 'baseline' && {analyzedVersion:draft.version}) });
         } catch {
             const now = get(job.id);
             return now.version === job.version ? commit(job, 'failed') : now;

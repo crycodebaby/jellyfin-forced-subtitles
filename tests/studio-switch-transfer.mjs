@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+
+// Unabhängig erfundene Szenen ohne Medienbezug. Nur original ist Eingabe.
+// unknown bleibt ohne Hörkontext offen. Reine Worterwähnungen zählen nicht als Dialog.
+export const examples = [
+  { id: "transfer-01", kind: "kurz", original: "Ist noch jemand drin? Oui.", expect: "required" },
+  { id: "transfer-02", kind: "wortschatz", original: "Reich mir mal den Mais, bitte.", expect: "none" },
+  { id: "transfer-03", kind: "kurz", original: "Und, alles gut? Ça va.", expect: "required" },
+  { id: "transfer-04", kind: "musik", original: "[Musik] Das war der letzte Tanz.", expect: "none" },
+  { id: "transfer-05", kind: "grenze", original: "Bon. An die Arbeit.", expect: "unknown" },
+  { id: "transfer-06", kind: "grenze", original: "Pas ici. Also lieber draußen?", expect: "required" },
+  { id: "transfer-07", kind: "kurz", original: "Ist der Tisch noch frei? Ja, klar.", expect: "none" },
+  { id: "transfer-08", kind: "erwähnung", original: "Du hast das zweite Non vergessen.", expect: "none" },
+  { id: "transfer-09", kind: "musik", original: "[Musik] Attends ! Ich kann dich kaum hören.", expect: "required" },
+  { id: "transfer-10", kind: "wortschatz", original: "Mais non, der Zug kommt doch erst um acht.", expect: "required" },
+  { id: "transfer-11", kind: "kurz", original: "Ich bring dir die Tasche. Merci.", expect: "unknown" },
+  { id: "transfer-12", kind: "grenze", original: "Den Eingang findest du vis-à-vis vom Bahnhof.", expect: "none" },
+  { id: "transfer-13", kind: "kurz", original: "Kommt sie wieder? Peut-être.", expect: "required" },
+  { id: "transfer-14", kind: "redewendung", original: "Das hast du mit Bravour gemeistert.", expect: "none" },
+  { id: "transfer-15", kind: "erwähnung", original: "Wie schreibt man eigentlich au revoir?", expect: "none" },
+  { id: "transfer-16", kind: "grenze", original: "Wir nehmen die Treppe. Par ici ! Beeil dich.", expect: "required" },
+  { id: "transfer-17", kind: "wortschatz", original: "Pass bloß auf, die Stufe ist locker.", expect: "none" },
+  { id: "transfer-18", kind: "musik", original: "[Musik] Oh là là.", expect: "unknown" },
+  { id: "transfer-19", kind: "kurz", original: "Glaubst du mir? Bien sûr.", expect: "required" },
+  { id: "transfer-20", kind: "grenze", original: "Halt, Moment. Was machst du denn hier?", expect: "none" },
+  { id: "transfer-21", kind: "erwähnung", original: "Sie hat doch klar Nein gesagt. Tu mens !", expect: "required" },
+  { id: "transfer-22", kind: "kurz", original: "Ist das dein Bruder? Non.", expect: "required" },
+  { id: "transfer-23", kind: "redewendung", original: "Na, das ist ja mal eine schöne Bescherung.", expect: "none" },
+  { id: "transfer-24", kind: "wortschatz", original: "Und was ist mit den anderen? Si.", expect: "unknown" },
+  { id: "transfer-25", kind: "musik", original: "Dreh das Radio leiser. Tais-toi ! [Musik]", expect: "required" },
+  { id: "transfer-26", kind: "wortschatz", original: "Die Kisten stehen neben dem alten Tor.", expect: "none" },
+  { id: "transfer-27", kind: "grenze", original: "je sais pas frag doch den da hinten", expect: "required" },
+  { id: "transfer-28", kind: "redewendung", original: "Der Empfang war unter aller Sau.", expect: "none" },
+  { id: "transfer-29", kind: "erwähnung", original: "Auf dem Schild steht nur Sortie, sonst nichts.", expect: "none" },
+  { id: "transfer-30", kind: "grenze", original: "Warte mal, c'est quoi ça? Zeig her.", expect: "required" },
+  { id: "transfer-31", kind: "kurz", original: "Ist der Platz da frei? Pardon?", expect: "unknown" },
+  { id: "transfer-32", kind: "musik", original: "Und jetzt noch einmal den Refrain, bitte. [Musik]", expect: "none" },
+  { id: "transfer-33", kind: "wortschatz", original: "Soll ich noch mal kommen? Demain matin.", expect: "required" },
+  { id: "transfer-34", kind: "kurz", original: "Alles dabei? Na sicher.", expect: "none" },
+  { id: "transfer-35", kind: "grenze", original: "D’accord, dann sehen wir uns später.", expect: "unknown" },
+  { id: "transfer-36", kind: "grenze", original: "Ich muss hier raus, ouvre la porte!", expect: "required" },
+  { id: "transfer-37", kind: "erwähnung", original: "Das heißt doch nicht merci beaucoup, da fehlt ein Wort.", expect: "none" },
+  { id: "transfer-38", kind: "musik", original: "[Musik] Hörst du mich? Je t'entends. [Musik]", expect: "required" },
+  { id: "transfer-39", kind: "redewendung", original: "Das kostete uns schon damals ein kleines Vermögen.", expect: "none" },
+  { id: "transfer-40", kind: "kurz", original: "Noch einen Kaffee? Non merci.", expect: "required" },
+  { id: "transfer-41", kind: "erwähnung", original: "Und dann wieder dieses Salut.", expect: "unknown" },
+  { id: "transfer-42", kind: "wortschatz", original: "Das ist mein letzter Rat. Nimm ihn an.", expect: "none" },
+  { id: "transfer-43", kind: "grenze", original: "Vite, vite! Sie kommen zurück.", expect: "required" },
+  { id: "transfer-44", kind: "redewendung", original: "Das war wohl ein Schuss in den Ofen.", expect: "none" },
+  { id: "transfer-45", kind: "kurz", original: "Wir warten hier. Ah bon ?", expect: "required" },
+  { id: "transfer-46", kind: "musik", original: "[Musik] Encore, encore.", expect: "unknown" },
+  { id: "transfer-47", kind: "grenze", original: "Geh du schon mal vor. J'arrive.", expect: "required" },
+  { id: "transfer-48", kind: "erwähnung", original: "Der Titel auf dem Umschlag lautet « Par ici ».", expect: "none" },
+];
+
+assert.equal(
+  createHash('sha256').update(JSON.stringify(examples)).digest('hex'),
+  '26b4b11cde5b2bd92b8c62c167340e2fc1a3ea02da3310afdc6560135d4a2d10'
+);

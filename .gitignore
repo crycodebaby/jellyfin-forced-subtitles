@@ -40,6 +40,13 @@
 !/tests/studio-polarity-reference.mjs
 !/tests/studio-polarity-experiment.mjs
 !/tests/studio-reply-reference.mjs
+!/tests/studio-embedded-reference.mjs
+!/tests/studio-paraphrase-reference.mjs
+!/tests/studio-switch-reference.mjs
+!/tests/studio-switch-transfer.mjs
+!/tests/studio-aspect-reference.mjs
+!/tests/studio-aspect-transfer.mjs
+!/tests/studio-embedded-experiment.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

@@ -135,6 +135,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
             </StackPanel>
             <ComboBox Name="Filter" HorizontalAlignment="Left" VerticalContentAlignment="Center" Width="215" Height="34" AutomationProperties.Name="Stellen filtern">
               <ComboBoxItem Content="Auffällige Stellen"/><ComboBoxItem Content="Noch zu prüfen"/><ComboBoxItem Content="Alle Stellen"/>
+              <ComboBoxItem Content="Sprachwechsel" Visibility="Collapsed" ToolTip="Freiwillige Textprüfung automatisch ausgelassener Stellen"/>
             </ComboBox>
           </DockPanel>
           <Border Background="White" CornerRadius="10" BorderThickness="1" BorderBrush="#D3E0E9" Padding="22,19,22,20">
@@ -232,7 +233,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.Cancel.IsEnabled = !$locked
         Set-Visible $views.Cancel ($phase -in 'ready','analyzing','paused','failed','review','checked')
         $views.Save.IsEnabled = !$locked -and $state.dirty
-        Set-Visible $views.Save ($phase -eq 'checked' -and $state.row -and (Test-VerifiedModel $job))
+        Set-Visible $views.Save ($phase -eq 'checked' -and $state.filter -ne 3 -and $state.row -and (Test-VerifiedModel $job))
         $action = switch ($phase) {
             'ready' { 'Analyse starten' }
             'analyzing' { 'Pausieren' }
@@ -240,7 +241,9 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
             'failed' { 'Erneut versuchen' }
             'review' { if ($state.row) { $views.Include.IsChecked ? 'Stelle bestätigen' : 'Auslassung bestätigen' } }
             'checked' {
-                if (!(Test-VerifiedModel $job)) { if ($state.row) { 'Korrektur bestätigen' } }
+                if ($state.filter -eq 3) {
+                    if ($state.row) { $views.Include.IsChecked ? 'Stelle bestätigen' : 'Auslassung bestätigen' }
+                } elseif (!(Test-VerifiedModel $job)) { if ($state.row) { 'Korrektur bestätigen' } }
                 elseif ($job.rows.include -contains $true) { 'Freigabe prüfen…' }
                 else { 'Keine Spur erforderlich…' }
             }
@@ -249,7 +252,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.Primary.Content = $action
         $allowed = !$locked
         if ($phase -in 'ready','failed','paused' -and $state.requests.analysis) { $allowed = $false }
-        if ($phase -eq 'checked') {
+        if ($phase -eq 'checked' -and $state.filter -ne 3) {
             $allowed = $allowed -and ((Test-VerifiedModel $job) ? (!$state.dirty -and $job.done -eq $job.total) : $state.dirty)
         }
         $views.Primary.IsEnabled = $allowed
@@ -270,8 +273,13 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.NoRows.Text = $state.job.total -eq 0 ? 'Keine Dialogvorschläge vorhanden.' : 'Hier sind keine Stellen übrig. Wähle einen anderen Filter.'
         Set-Visible $views.NoRows (!$row)
         Set-Visible $views.Fields $row
-        Set-Visible $views.ReasonBox $row.reason
-        $views.Reason.Text = $row.reason
+        $reason = if ($row -and $state.filter -eq 3) {
+            $hint = 'Möglicher französischer Einwurf. Nur ein Texthinweis. Vor dem Einfügen gegenhören.'
+            if ($state.job.modelOrigin -eq 'local') { $hint += ' Nach dem Bestätigen ist ein neuer Modellbeleg nötig.' }
+            $hint
+        } else { $row.reason }
+        Set-Visible $views.ReasonBox $reason
+        $views.Reason.Text = $reason
         $views.Start.Text = Format-StudioTime $row.start
         $views.End.Text = Format-StudioTime $row.end
         $views.Translation.Text = $row.de
@@ -280,7 +288,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.Decision.Text = if ($row.requiresDecision -eq $false) { 'Automatisch ausgelassen' }
             elseif ($row.reviewed) { 'Geprüft' } else { 'Offen' }
         Set-Visible $views.Speech ($null -ne $row.speechStart -and $null -ne $row.speechEnd)
-        $views.Speech.Text = 'Erkannte Sprache   ' + (Format-StudioTime $row.speechStart) + '   –   ' + (Format-StudioTime $row.speechEnd)
+        $views.Speech.Text = 'Ursprünglicher Zeitraum   ' + (Format-StudioTime $row.speechStart) + '   –   ' + (Format-StudioTime $row.speechEnd)
         Update-StudioSpan
         $state.filling = $state.dirty = $false
         Set-StudioActions
@@ -293,8 +301,12 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
             0 { $rows | Where-Object { $_.flagged -and !$_.reviewed } }
             1 { $rows | Where-Object { !$_.reviewed } }
             2 { $rows | Where-Object { $_ } }
+            3 {
+                $ids = [System.Collections.Generic.HashSet[long]]::new([long[]]@($state.job.switchCandidates))
+                $rows | Where-Object { $_.requiresDecision -eq $false -and $_.reviewed -and !$_.include -and !$_.flagged -and $ids.Contains($_.id) }
+            }
         })
-        $next = [array]::IndexOf(@($state.items | ForEach-Object { $_.id }),$RowId)
+        $next = [array]::IndexOf([long[]]@($state.items | ForEach-Object { $_.id }),[long]$RowId)
         Show-StudioRow $next
     }
     function Show-StudioJob($Job, [bool] $KeepRow = $false) {
@@ -345,7 +357,11 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
             'cancelled' { 'Bei einem Abbruch gibt es keine Freigabe.' }
             default { 'Öffne mit „Analyse öffnen…“ einen Auftrag. Prüfe auffällige Dialoge zuerst und bestätige anschließend jede Entscheidung.' }
         }
-        $filter = if ($KeepRow -and $previousId -eq $Job.id) { $state.filter }
+        $count = $Job.switchCandidates.Count
+        $views.Filter.Items[3].Content = "Sprachwechsel ($count)"
+        Set-Visible $views.Filter.Items[3] ($count -gt 0)
+        if ($editable -and $count) { $views.Detail.Text += ' Mögliche Einwürfe im Filter „Sprachwechsel“.' }
+        $filter = if ($KeepRow -and $previousId -eq $Job.id -and ($state.filter -ne 3 -or $count)) { $state.filter }
             elseif ($phase -eq 'checked') { 2 }
             elseif (@($Job.rows | Where-Object { $_.flagged -and !$_.reviewed }).Count) { 0 }
             else { 1 }
@@ -383,7 +399,9 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.Jobs.SelectedIndex = $selected
         $state.filling = $false
         Set-Notice ''
-        $keepRow = $Action -notin 'edit','import' -and $state.job.id -ceq $chosenId -and $state.job.phase -eq $state.jobs[$selected].phase
+        $moreSwitches = $state.filter -eq 3 -and $state.jobs[$selected].switchCandidates.Count -gt 0
+        $keepRow = $Action -ne 'import' -and ($Action -ne 'edit' -or $moreSwitches) -and
+            $state.job.id -ceq $chosenId -and $state.job.phase -eq $state.jobs[$selected].phase
         Show-StudioJob $state.jobs[$selected] $keepRow
     }
     function Test-Discard {
@@ -437,7 +455,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $dialog
     }
     function Confirm-StudioRelease($Job) {
-        if ($Verify -or !(Test-VerifiedModel $Job) -or $Job.phase -ne 'checked' -or $state.dirty -or $Job.done -ne $Job.total) { return $false }
+        if ($Verify -or $state.filter -eq 3 -or !(Test-VerifiedModel $Job) -or $Job.phase -ne 'checked' -or $state.dirty -or $Job.done -ne $Job.total) { return $false }
         $dialog = New-StudioReleaseDialog $Job
         $dialog.Owner = $window
         return $dialog.ShowDialog() -eq $true
@@ -595,7 +613,7 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
             { $_ -in 'ready','paused','failed' } { Invoke-StudioAction 'analyze' }
             'analyzing' { Invoke-StudioAction 'pause' }
             'review' { Invoke-StudioAction 'edit' }
-            'checked' { Invoke-StudioAction ((Test-VerifiedModel $state.job) ? 'approve' : 'edit') }
+            'checked' { Invoke-StudioAction (($state.filter -ne 3 -and (Test-VerifiedModel $state.job)) ? 'approve' : 'edit') }
         }
     })
     $views.Save.Add_Click({ Invoke-StudioAction 'edit' })

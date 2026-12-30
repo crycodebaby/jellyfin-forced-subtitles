@@ -49,8 +49,10 @@ $data = @(
     @{id='a';version=3;stream=0;label='Ton 0 · aaaaaaaa';title='Die Insel am Fjord und der vergessene Leuchtturm';phase='review';simulated=$true;provenance='simulated';detail='Höre die markierten Stellen gegen und prüfe die deutsche Fassung.';done=1;total=3;rows=@(
     @{id=16;start=55230;end=57100;flagged=$false;reviewed=$true;include=$true;original='Attends !';de='Warte!'}
     @{id=18;start=61550;end=63200;speechStart=61550;speechEnd=62750;flagged=$true;reviewed=$false;include=$true;reason='Sprache und Störgeräusche überlagern sich. Bitte gegenhören.';original='On y va maintenant ?';de='Gehen wir jetzt?'}
-    @{id=26;start=123800;end=126000;flagged=$true;reviewed=$false;include=$false;reason='Sprachwechsel prüfen.';original='Oui !';de='Ja!'}
-    )}
+    @{id=26;start=123800;end=126000;speechStart=123800;speechEnd=126000;flagged=$true;requiresDecision=$true;reviewed=$false;include=$false;reason='Musik oder Gesang erkannt. Bei Bedarf gegenhören.';original='[Musik]';de=''}
+    @{id=27;start=127000;end=129000;speechStart=127000;speechEnd=129000;flagged=$false;requiresDecision=$false;reviewed=$true;include=$false;original='Wir gehen jetzt.';de=''}
+    @{id=28;start=130000;end=131000;speechStart=130000;speechEnd=131000;flagged=$false;requiresDecision=$false;reviewed=$true;include=$false;original='Ça va? Mach weiter.';de=''}
+    );switchCandidates=@(28)}
     @{id='b';version=5;stream=1;label='Ton 1 · bbbbbbbb';title='Die Insel am Fjord und der vergessene Leuchtturm';phase='paused';simulated=$true;provenance='simulated';detail='Du kannst die Prüfung fortsetzen.';done=0;total=0;rows=@()}
     @{id='c';version=1;stream=0;label='Ton 0 · cccccccc';title='An der Hafenmauer';phase='ready';simulated=$true;provenance='simulated';detail='';done=0;total=0;rows=@()}
 )
@@ -71,8 +73,18 @@ Set-StudioSnapshot (@{ok=$true; jobs=$data;selected='a'} | ConvertTo-Json -Depth
     Check-StudioUi ($views.Translation.ActualWidth -gt 300 -and $views.Primary.ActualWidth -gt 100 -and !$views.Body.HasAnimatedProperties) 'Layout oder reduzierte Bewegung'
     Click-StudioButton $views.Next
     Check-StudioUi ($state.row.id -eq 26 -and $views.Primary.Content -eq 'Auslassung bestätigen') 'Auslassen'
+    Check-StudioUi ($views.Speech.Text -match '^Ursprünglicher Zeitraum .+00:02:03,800.+00:02:06,000$' -and $views.Reason.Text -match 'Musik' -and $views.Decision.Text -eq 'Offen') 'Musik ist keine bestätigte Sprache'
     $views.Filter.SelectedIndex = 2
-    Check-StudioUi ($state.row.id -eq 16 -and $views.Index.Text -eq '1 von 3') 'Alle Stellen'
+    Check-StudioUi ($state.row.id -eq 16 -and $views.Index.Text -eq '1 von 5') 'Alle Stellen'
+    Show-StudioRow 3
+    Check-StudioUi ($state.row.id -eq 27 -and $views.Decision.Text -eq 'Automatisch ausgelassen' -and !$views.Reason.Text -and $views.Speech.Text -match '00:02:07,000') 'Deutscher Dialog bleibt prüfbar'
+    Check-StudioUi ($views.Filter.Items[3].Visibility -eq 'Visible' -and $views.Filter.Items[3].Content -eq 'Sprachwechsel (1)' -and $views.Detail.Text -match 'Sprachwechsel') 'Optionaler Filter'
+    $views.Filter.SelectedIndex = 3
+    Check-StudioUi ($state.row.id -eq 28 -and $views.Index.Text -eq '1 von 1' -and $views.Reason.Text -match 'Texthinweis' -and !$views.Include.IsChecked -and !$state.dirty) 'Sprachwechsel nur als Hinweis'
+    Set-StudioSnapshot (@{ok=$true;jobs=$data;selected='a'} | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable) 'list'
+    Check-StudioUi ($state.filter -eq 3 -and $state.row.id -eq 28 -and $views.Bar.Value -eq 1 -and $views.Bar.Maximum -eq 3 -and !$state.requests.Count) 'Aktualisieren ohne Entscheidung'
+    $views.Filter.SelectedIndex = 2
+    Check-StudioUi ($state.row.id -eq 16 -and !$views.Reason.Text) 'Rückweg ohne Texthinweis'
     Click-StudioButton $views.Next
     Set-StudioSnapshot (@{ok=$true; jobs=$data;selected='b'} | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable) 'analyze'
     Check-StudioUi ($state.job.id -eq 'a' -and $state.row.id -eq 18 -and $views.Filter.SelectedIndex -eq 2) 'Fremder Analyseabschluss änderte Position'
@@ -114,6 +126,7 @@ Set-StudioSnapshot (@{ok=$true; jobs=$data;selected='a'} | ConvertTo-Json -Depth
     Check-StudioUi (!$state.requests.Count) 'Keine Selbstfreigabe'
     $views.Jobs.SelectedIndex = 1
     Check-StudioUi ($views.BindingLabel.Text -eq $data[1].label) 'Tonspur des gewählten Auftrags'
+    Check-StudioUi ($views.Filter.Items[3].Visibility -eq 'Collapsed') 'Kein Filter aus dem vorigen Auftrag'
     Check-StudioUi ($views.Primary.Content -eq 'Fortsetzen' -and $views.Meter.Visibility -eq 'Collapsed') 'Wiederanlauf'
     $data[1].phase = 'analyzing'
     $data[1].version = 6
@@ -137,6 +150,9 @@ Set-StudioSnapshot (@{ok=$true; jobs=$data;selected='a'} | ConvertTo-Json -Depth
     $data[0].provenance = 'unverified'
     Set-StudioSnapshot @{ok=$true;jobs=$data;selected='a'} 'import'
     Check-StudioUi ($views.Origin.Text -match 'Modellherkunft offen' -and !$views.Primary.IsEnabled) 'Freigabe ohne Modellnachweis'
+    $views.Filter.SelectedIndex = 3
+    Check-StudioUi ($views.Primary.Content -eq 'Auslassung bestätigen' -and $views.Primary.IsEnabled -and !$state.dirty) 'Freiwillige Prüfung ohne Modellbeleg'
+    $views.Filter.SelectedIndex = 2
     $views.Translation.Text = 'Noch eine Korrektur'
     Check-StudioUi ($views.Primary.Content -eq 'Korrektur bestätigen' -and $views.Primary.IsEnabled) 'Bearbeitung ohne Modellnachweis'
     $data[0].provenance = 'verified'
@@ -181,7 +197,35 @@ Set-StudioSnapshot (@{ok=$true; jobs=$data;selected='a'} | ConvertTo-Json -Depth
     $null = Drain-Requests
     $views.Translation.SelectAll()
     Check-StudioUi ($views.Translation.IsReadOnly -and $views.Translation.SelectedText -eq 'Bleib hier!' -and !$views.Save.IsEnabled) 'Kopie nach Abbruch'
+    $data[0].rows += @{id=29;start=135000;end=136000;flagged=$false;reviewed=$true;requiresDecision=$false;include=$false;original='Bien sûr.';de=''}
+    $data[0].switchCandidates = @(28,29)
     Set-StudioSnapshot @{ok=$true;jobs=$data;selected='a'} 'list'
+    $views.Filter.SelectedIndex = 3
+    Check-StudioUi ($views.Reason.Text -match 'neuer Modellbeleg' -and $views.Primary.Content -eq 'Auslassung bestätigen' -and $views.Save.Visibility -eq 'Collapsed') 'Kein Freigabeknopf im optionalen Filter'
+    $oldVersion = $state.job.version
+    $data = $data | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable
+    $data[0].version++
+    $data[0].rows[4].requiresDecision = $true
+    $data[0].switchCandidates = @(29)
+    $data[0].done = $data[0].total = 4
+    $data[0].modelOrigin = $data[0].provenance = 'unverified'
+    Set-Reply $data
+    Click-StudioButton $views.Primary
+    $sent = Drain-Requests
+    Check-StudioUi ($sent.action -eq 'edit' -and $sent.version -eq $oldVersion -and $sent.rowId -eq 28 -and !$sent.include -and !$sent.confirmed) 'Explizite Auslassung ohne Freigabe'
+    Check-StudioUi ($state.filter -eq 3 -and $state.row.id -eq 29 -and !$state.dirty) 'Nächster freiwilliger Hinweis'
+    $data[0].version++
+    $data[0].switchCandidates = @()
+    $data[0].rows[5].requiresDecision = $data[0].rows[5].include = $true
+    $data[0].rows[5].de = 'Natürlich.'
+    $data[0].done = $data[0].total = 5
+    Set-Reply $data
+    $views.Include.IsChecked = $true
+    $views.Translation.Text = 'Natürlich.'
+    Click-StudioButton $views.Primary
+    $sent = Drain-Requests
+    Check-StudioUi ($sent.action -eq 'edit' -and $sent.rowId -eq 29 -and $sent.include -and $sent.de -eq 'Natürlich.') 'Freiwillig korrigierte Einblendung'
+    Check-StudioUi ($state.filter -eq 2 -and $views.Filter.Items[3].Visibility -eq 'Collapsed' -and !$views.Primary.IsEnabled) 'Filter und Freigabe nach geänderter Fassung'
     foreach ($phase in 'approved','sending','deliveryReview','verified','cancelled','stale') {
         $data[1].phase = $phase
         $data[1].detail = 'Zur Wiederherstellung denselben Auftrag erneut öffnen.'

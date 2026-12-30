@@ -477,3 +477,59 @@ Show-WhisperStudio -Verify {
             STUDIO_NO_MODEL:statSync('tools/music/yamnet.onnx',{throwIfNoEntry:false})?'no':'yes'}});
     assert.equal(test.status,0,test.stderr.replaceAll(f.dir,'[local]'));
 });
+
+test('optional switch decision crosses WPF, test-only CLI and SQLite with stubbed activity', {
+    skip:process.platform!=='win32',
+},async t=>{
+    const row = {...word,end:2400,language:'de',sourceLanguage:'de',status:'german',original:'Jetzt. Ça va ?',de:''};
+    const f = setup(t,{rows:[row],model:'mock',observe:voice});
+    const before = await f.analyze(); // artificial in-memory cells only
+    assert.deepEqual(before.switchCandidates,[1]);
+    assert.equal(before.total,0);
+    assert.equal(before.phase,'checked');
+    const dir = join(f.dir,'optional');
+    mkdirSync(join(dir,'tools'),{recursive:true});
+    copyFileSync('Whisper-Studio.ps1',join(dir,'Whisper-Studio.ps1'));
+    const entry = JSON.stringify(new URL('../tools/studio-cli.mjs',import.meta.url).href);
+    writeFileSync(join(dir,'tools','studio-cli.mjs'),"process.argv.push('--test-local'); await import("+entry+");");
+    writeFileSync(join(dir,'optional.ps1'),String.raw`
+$ErrorActionPreference = 'Stop'
+. ./Whisper-Studio.ps1
+function Wait-StudioDecision {
+    $deadline = [datetime]::UtcNow.AddSeconds(10)
+    while ($state.requests.Count -and [datetime]::UtcNow -lt $deadline) {
+        Receive-StudioRequests
+        Start-Sleep -Milliseconds 20
+    }
+    if ($state.requests.Count -or !$state.available -or $state.job.phase -ne 'checked') { throw 'No verified response' }
+}
+Show-WhisperStudio -Verify {
+    Send-StudioRequest @{action='list'}
+    Wait-StudioDecision
+    if ($window.IsVisible -or $views.Filter.Items[3].Visibility -ne 'Visible') { throw 'Filter missing' }
+    $views.Filter.SelectedIndex = 3
+    if ($views.Include.IsChecked -or $state.row.id -ne 1 -or $views.Primary.Content -ne 'Auslassung bestätigen' -or
+        !$views.Primary.IsEnabled -or $state.dirty) { throw 'No explicit decision' }
+    $views.Primary.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+    Wait-StudioDecision
+}
+Show-WhisperStudio -Verify {
+    Send-StudioRequest @{action='list'}
+    Wait-StudioDecision
+    if ($views.Filter.Items[3].Visibility -ne 'Collapsed' -or $views.Primary.IsEnabled -or
+        $views.Decision.Text -ne 'Geprüft' -or $views.Include.IsChecked) { throw 'Reopen' }
+}
+`);
+    const processResult = spawnSync('pwsh',['-NoProfile','-STA','-File','optional.ps1'],{
+        cwd:dir,env:{...process.env,STUDIO_TEST_DIR:f.dir},windowsHide:true,timeout:40000,encoding:'utf8',
+    });
+    assert.equal(processResult.status,0,processResult.stderr);
+    f.reopen();
+    const after = await current(f.s);
+    assert.equal(after.version,before.version+1);
+    assert.equal(after.total,1);
+    assert.equal(after.done,1);
+    assert.deepEqual(after.switchCandidates,[]);
+    assert.deepEqual(after.rows,[{...before.rows[0],requiresDecision:true}]);
+    await assert.rejects(f.run(approve(after)));
+});

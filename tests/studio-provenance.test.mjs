@@ -449,30 +449,86 @@ test('unversioned jobs retain their decisions and receipt while new imports expo
     } finally {fresh.close();}
 });
 
-test('an older client cannot complete a paused dialog analysis without applying the chosen version',async t=>{
+for (const version of ['dialog-v1','dialog-v2']) test('older clients cannot finish a paused '+version+' analysis with another version',async t=>{
     const f = await prepare(t);
     const other = join(f.base,'other');
-    let studio = openStudio(other,observe);
+    let studio = openStudio(other,observe,{draftVersion:version});
     const old = new DatabaseSync(join(other,'studio.sqlite'));
     try {
         old.exec('PRAGMA trusted_schema=OFF');
         const ready = (await studio.execute({action:'import',folder:f.folder})).jobs[0];
-        const from = phase => {
+        const from = (phase,patch={}) => {
             const state = JSON.parse(old.prepare('SELECT state FROM jobs').get().state);
             state.version++;
             state.phase = phase;
+            Object.assign(state,patch);
             old.prepare('UPDATE jobs SET state=?,version=?,checksum=? WHERE id=?')
                 .run(json(state),state.version,digest(state),ready.id);
         };
         from('analyzing');
         assert.throws(()=>from('checked'),/dialog analysis required/);
         assert.throws(()=>from('review'),/dialog analysis required/);
+        const wrong = version === 'dialog-v2' ? 'dialog-v1' : 'dialog-v2';
+        assert.throws(()=>from('review',{analyzedVersion:wrong}),/dialog analysis required/);
+        assert.throws(()=>from('checked',{draftVersion:wrong,analyzedVersion:wrong}),/dialog analysis required/);
         const paused = await current(studio);
         assert.equal(paused.phase,'paused');
         studio.close();
         studio = openStudio(other,observe,{draftVersion:'baseline'});
         const result = (await studio.execute(cmd(paused,'analyze'))).jobs[0];
         assert.equal(result.phase,'review');
-        assert.equal(JSON.parse(old.prepare('SELECT state FROM jobs').get().state).analyzedVersion,'dialog-v1');
+        assert.equal(JSON.parse(old.prepare('SELECT state FROM jobs').get().state).analyzedVersion,version);
     } finally { old.close(); studio.close(); }
+});
+
+test('optional switch filter survives restart without changing a bound row or confirming an exclusion', async t=>{
+    const f = await prepare(t,{row:{...german,original:'Ça va ? Jetzt komm.'},draftVersion:'dialog-v1'});
+    assert.deepEqual(f.job.switchCandidates,[1]);
+    assert.equal(f.job.total,0);
+    assert.equal(f.job.rows[0].requiresDecision,false);
+    const verified = await f.verify(), receipt = f.s.modelReceipt(verified);
+    f.reopen();
+    assert.deepEqual(await f.add(),verified);
+    assert.deepEqual(f.s.modelReceipt(verified),receipt);
+    assert.equal(receipt.reviewHash,digest(verified.rows));
+    await assert.rejects(f.run(cmd(verified,'approve')));
+    const edited = await f.run(edit(verified,{include:true,de:'Alles gut?'}));
+    assert.deepEqual(edited.switchCandidates,[]);
+    assert.equal(edited.total,1);
+    assert.equal(f.s.modelReceipt(edited),null);
+    f.reopen();
+    assert.deepEqual(await current(f.s),edited);
+    await assert.rejects(f.run(approve(edited)));
+    await assert.rejects(f.run(edit(verified)));
+    const excluded = await f.run(edit(edited,{include:false,de:'',end:200}));
+    f.reopen();
+    assert.deepEqual(await current(f.s),excluded);
+    assert.deepEqual(excluded.switchCandidates,[]);
+    assert.equal(excluded.rows[0].requiresDecision,true);
+});
+
+test('same manifest keeps its v1 binding after reimport and changes only in a separate v2 studio',async t=>{
+    const row = {...yes,original:'Pas encore.',de:'Nicht mehr.'};
+    const old = await prepare(t,{row,draftVersion:'dialog-v1'});
+    const oldBinding = await old.s.modelBinding(old.job);
+    assert.doesNotMatch(old.job.rows[0].reason,/Zeitbezug/);
+    const verified = await old.verify();
+    old.reopen();
+    assert.deepEqual(await old.add(),verified);
+    const other = openStudio(join(old.base,'v2'),observe);
+    try {
+        const ready = (await other.execute({action:'import',folder:old.folder})).jobs[0];
+        const job = (await other.execute(cmd(ready,'analyze'))).jobs[0];
+        assert.equal(job.id,verified.id);
+        assert.equal(job.phase,'review');
+        assert.equal(job.done,0);
+        assert.equal(job.total,1);
+        assert.match(job.rows[0].reason,/Zeitbezug/);
+        assert.equal(job.rows[0].de,row.de);
+        const binding = await other.modelBinding(job);
+        assert.notEqual(binding.draftHash,oldBinding.draftHash);
+        assert.notEqual(binding.reviewHash,oldBinding.reviewHash);
+        await assert.rejects(other.verifyModelRun(job,proof(oldBinding,[capture([row])])));
+        await assert.rejects(other.execute(approve(job)));
+    } finally { other.close(); }
 });
