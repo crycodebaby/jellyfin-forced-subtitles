@@ -307,8 +307,11 @@ function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
         $views.BindingLabel.Text = $Job.label
         $views.Phase.Text = $Job ? $phases[$phase] : 'Lokales Studio'
         $views.Detail.Text = $Job ? $Job.detail : 'Wähle einen abgeschlossenen Analyseordner mit completion.json.'
-        $views.Origin.Text = if ($Job.simulated -or $Job.provenance -eq 'simulated') { 'Übersetzung simuliert' } else { 'Modellherkunft offen' }
-        Set-Visible $views.Simulation ($Job -and !(Test-VerifiedModel $Job))
+        $views.Origin.Text = if ($Job.modelOrigin -eq 'pilot') { 'Testbetrieb · Modell simuliert' }
+            elseif ($Job.simulated -or $Job.provenance -eq 'simulated') { 'Übersetzung simuliert' }
+            elseif ($Job.modelOrigin -eq 'local') { 'Modellbeleg für Entwurf · Text bearbeitet' }
+            else { 'Modellherkunft offen' }
+        Set-Visible $views.Simulation ($Job -and (!(Test-VerifiedModel $Job) -or $Job.modelOrigin -eq 'pilot' -or $Job.editedTranslations -gt 0))
         Set-Visible $views.Meter ($Job.total -gt 0)
         $views.Bar.Maximum = [math]::Max(1,[int]$Job.total)
         $views.Bar.Value = [int]$Job.done

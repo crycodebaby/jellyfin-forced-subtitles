@@ -8,11 +8,18 @@ Arbeite in PowerShell 7 auf Windows x64, im Stamm einer isolierten Projektkopie.
 
 ```powershell
 node --test "tests/studio-*.test.mjs"
+node --test tests/studio-provenance.test.mjs
 ```
 
 Die [Studio-Tests](STUDIO.md) prüfen die akustischen und sprachlichen Regeln, die gesonderte Redaktion, konkurrierende Fenster, Prozessabbruch, Wiederanlauf und die Bindung an die MED-Freigabe. Der Windows-Test lädt WPF ohne sichtbares Fenster. Er prüft die Oberfläche mit kontrollierten Antworten und zusätzlich einen lokalen Durchlauf mit CLI, SQLite, FFmpeg und YAMNet auf synthetischer Stille. Die bestätigte Modellherkunft und der Empfänger sind Testattrappen. Für die Belegbindung auch ohne Untertitelspur ist MED-1.2c.2 erforderlich. Kein Test erteilt eine reale Freigabe.
 
-Der [separate Audioversuch mit Offline-Wiederholung](STUDIO-AUDIO.md) misst den ursprünglichen und neuen Entwurf auf denselben Erkennungsdaten. Ein reproduziertes negatives Qualitätsurteil hat Code 2. Die Testsuite führt keine eigenständige GPU-Messung oder reale Übersetzung durch.
+Die [Herkunftsprüfung](STUDIO.md#technische-herkunft-der-übersetzung) verwendet echte lokale Signaturen über synthetische Ollama- und llama.cpp-Nachrichten. Die Tests prüfen unter anderem Antworttausch trotz gleicher IDs, erfolgreiche Teilantworten, Geräuschzeilen, Überlappungen, alternative Ports, Modellwechsel, Bearbeitungen, konkurrierende Fenster, beschädigte Belege und erneutes Öffnen. Keine echte Modellantwort oder Bedeutungsbestätigung.
+
+Der [separate Audioversuch mit Offline-Wiederholung](STUDIO-AUDIO.md) misst den ursprünglichen und neuen Entwurf auf denselben Erkennungsdaten. Ein reproduziertes negatives Qualitätsurteil hat Code 2. Die Studio-Tests benötigen keinen GPU-Auftrag. Die vollständige Suite enthält dagegen einen echten Vulkan-Test. Während einer anderweitig belegten GPU diesen ausdrücklich ausschließen.
+
+```powershell
+node --test --test-concurrency=2 "--test-skip-pattern=^real Vulkan audio" "tests/*.test.mjs"
+```
 
 Für den gemeinsamen Nachweis im separaten Media-Server-Projekt die geprüfte Studio-Kopie als `SMAIRYS_KLARA` eintragen. `node --test tests/studio.test.ts tests/recovery.test.ts` umfasst den echten lokalen HTTP-Empfänger. Auf ausgeführte Studio-Tests und übersprungene Fälle achten. `npm run studio:pilot -- --verify` prüft zusätzlich den Teststarter ohne sichtbares Fenster. Keine echte Übersetzung oder menschliche Freigabe.
 

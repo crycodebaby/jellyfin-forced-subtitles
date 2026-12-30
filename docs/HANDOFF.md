@@ -2,6 +2,14 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## MED-1.2c.3 · Technische Herkunft lokaler Übersetzungen
+
+Aufbauend auf `ef19f15` prüft das Studio die [signierte Zuordnung von Eingabe, Antwort, Modellstand und Fassung](STUDIO.md#technische-herkunft-der-übersetzung). Der Host erfasst erfolgreiche Übersetzungsaufrufe mit `captureTranslation`, bindet sie mit `sealTranslationRun` an `await studio.modelBinding(cmd)` und übergibt den von `createModelVerifier` erzeugten Prüfer an `studio.verifyModelRun`. Der Host muss Schlüssel, Lauf, Modellprüfsumme und den tatsächlichen numerischen Loopback-Endpunkt mit dynamischem Port unabhängig vorgeben. Die ursprünglichen Aufrufpaare müssen bereits beim lokalen Aufruf verlässlich zugeordnet sein. Die Schnittstelle selbst startet weder einen Dienst noch eine Inferenz.
+
+Für den realen Weg immer `modelOrigin === 'local'` und den privaten `studio.modelReceipt` gegen die Hostbelege prüfen. Eine alte Hashbestätigung und der gesonderte temporäre Pilot belegen keine echte Übersetzung. Alte unversandte Freigaben ohne nachgewiesene Herkunft werden nicht neu eingereiht. Bereits begonnene Zustellungen behalten ihren bisherigen Wiederanlauf. Die Zeilen bleiben bei einer Korrektur erhalten. Für die geänderte Fassung muss der Host die Herkunft erneut binden. Freigabe und Bedeutungsprüfung bleiben gesonderte Entscheidungen.
+
+Alle 235 ausgeführten [isolierten Tests](TESTING.md#whisper-studio) bestanden, darunter 15 Herkunftstests mit echten Ed25519-Signaturen und künstlichen Antworten. Die Aufteilung einer ungültigen Sammelantwort in zwei erfolgreiche Einzelanfragen lief durch den unveränderten Worker mit simuliertem Transport. Unabhängige Gegenproben umfassten Antworttausch bei gleichen IDs, Portwechsel, Altbestände, verspätete Ergebnisse sowie Prozessende vor und nach dem Datenbankcommit. Der separate GPU-Test wurde wegen des parallelen privaten Versuchs ausdrücklich ausgeschlossen. Der Worker, seine Prüfsumme und die MED-Versandimplementierung blieben unverändert. Echte lokale Modellantworten, sprachliche Qualität und Serverintegration dieses neuen Nachweises sind gesondert zu prüfen. Keine Veröffentlichung.
+
 ## Whisper Studio · Lokale Entwicklungsfassung
 
 Aufbauend auf `fb25a1d` ergänzt `ae3a665` die [Audioprüfung](STUDIO-AUDIO.md). Der [Windows-Editor](STUDIO.md) öffnet abgeschlossene Workerläufe und speichert Prüfung, Korrektur, Freigabe und Versandstand in einer separaten SQLite-Datenbank. Rückweg durch Schließen und Öffnen des bisherigen Monitors. Die produktive Queue und der Worker blieben unberührt. Die historische Vulkan-Option lehnt den durch zwei MED-Exporte geänderten Worker weiterhin ab. Die gesonderte Studio-Prüfung prüft beide Fassungen.

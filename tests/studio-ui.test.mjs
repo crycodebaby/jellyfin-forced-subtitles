@@ -140,6 +140,14 @@ Set-StudioSnapshot (@{ok=$true; jobs=$data;selected='a'} | ConvertTo-Json -Depth
     $views.Translation.Text = 'Noch eine Korrektur'
     Check-StudioUi ($views.Primary.Content -eq 'Korrektur bestätigen' -and $views.Primary.IsEnabled) 'Bearbeitung ohne Modellnachweis'
     $data[0].provenance = 'verified'
+    $data[0].modelOrigin = 'pilot'
+    Set-StudioSnapshot @{ok=$true;jobs=$data;selected='a'} 'import'
+    Check-StudioUi ($views.Simulation.Visibility -eq 'Visible' -and $views.Origin.Text -match 'Testbetrieb') 'Teststarter eindeutig markieren'
+    $data[0].modelOrigin = 'local'
+    $data[0].editedTranslations = 1
+    Set-StudioSnapshot @{ok=$true;jobs=$data;selected='a'} 'import'
+    Check-StudioUi ($views.Simulation.Visibility -eq 'Visible' -and $views.Origin.Text -match 'Text bearbeitet') 'Bearbeitung vom Modellbeleg trennen'
+    $data[0].editedTranslations = 0
     Set-StudioSnapshot @{ok=$true;jobs=$data;selected='a'} 'import'
     Check-StudioUi ($views.Primary.Content -eq 'Freigabe prüfen…' -and $views.Primary.IsEnabled) 'Bewusste Freigabe'
     $dialog = New-StudioReleaseDialog $state.job

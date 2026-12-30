@@ -1,13 +1,15 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdtempSync, renameSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, renameSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { editorialApproval } from '../subtitle-queue.mjs';
 import { check, digest, interval, validHash } from './scene-evidence.mjs';
 import { regular, snapshot, sourceHash, render, stageEdition } from './studio-source.mjs';
 import { studioDraft, displayLimit } from './studio-audio.mjs';
 import { readActivity } from './studio-activity.mjs';
+import { checkModelReceipt, isModelVerifier, localMetadata, receiptScope, simulatedModel } from './studio-provenance.mjs';
 
 const schema = 0x53545531;
 const phases = {
@@ -57,14 +59,23 @@ function lease(base, id) {
     return () => lock.close();
 }
 
+function modelOrigin(job) {
+    if (job.simulated) return 'simulated';
+    const proof = job.modelEvidence;
+    if (proof?.schema === 'studio-translation-v1') return 'local';
+    if (proof?.schema === 'pilot-fixture') return 'pilot';
+    return 'unverified';
+}
 function publicState(job) {
     const { id, version, title, phase, rows, simulated, stream } = job;
-    const provenance = simulated ? 'simulated' : job.modelEvidence ? 'verified' : 'unverified';
+    const origin = modelOrigin(job);
+    const provenance = ['local','pilot'].includes(origin) ? 'verified' : origin;
     const total = rows.filter(r => r.requiresDecision).length;
     const done = rows.filter(r => r.requiresDecision && r.reviewed).length;
     const detail = phase !== 'checked' ? phases[phase] : simulated ? 'Übersetzung simuliert. Keine Freigabe möglich.' :
-        !job.modelEvidence ? 'Nachweis der lokalen Modellantwort fehlt. Freigabe gesperrt.' : phases.checked;
-    return { id, version, title, phase, rows, simulated, provenance, stream, label:'Ton ' + stream + ' · ' + id.slice(0,10),
+        provenance !== 'verified' ? 'Nachweis der lokalen Modellantwort fehlt. Freigabe gesperrt.' : phases.checked;
+    return { id, version, title, phase, rows, simulated, provenance, modelOrigin:origin,
+        editedTranslations:job.modelEvidence?.editedTranslations ?? null, stream, label:'Ton ' + stream + ' · ' + id.slice(0,10),
         done, total, detail };
 }
 
@@ -88,6 +99,7 @@ function prepareRows(review, durationMs) {
 export function openStudio(base, observe = readActivity) {
     if (!existsSync(base)) create(base);
     regular(base, true);
+    const temporary = realpathSync.native(tmpdir()) + sep;
     const db = new DatabaseSync(regular(join(base, 'studio.sqlite')), {timeout:3000});
     try {
         db.exec('PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
@@ -100,6 +112,8 @@ export function openStudio(base, observe = readActivity) {
         ensure(record, 'Auftrag nicht gefunden.');
         const job = JSON.parse(record.state);
         check(job.id === id && job.version === record.version && digest(job) === record.checksum && Object.hasOwn(phases, job.phase));
+        if (modelOrigin(job) === 'pilot') check(base.startsWith(temporary) && job.folder.startsWith(temporary));
+        if (modelOrigin(job) === 'local') checkModelReceipt(job);
         return job;
     }
     function commit(job, phase, patch = {}) {
@@ -150,8 +164,10 @@ export function openStudio(base, observe = readActivity) {
             return commit(old,old.restorePhase,{restorePhase:null});
         }
         const { model, backend } = first.film;
-        const simulated = !['ollama','llama.cpp'].includes(backend) || typeof model !== 'string' ||
-            !model.trim() || /test|simulat|mock|fake|demo/i.test(model);
+        const pilot = model === 'local-fixture' && observe !== readActivity && base.startsWith(temporary) &&
+            folder.startsWith(temporary) && first.source.path.startsWith(temporary);
+        const simulated = !['ollama','llama.cpp'].includes(backend) || (!pilot && simulatedModel(model)) ||
+            !localMetadata(first.film) || !localMetadata(first.rows);
         return commit({ id, folder, version:0, rows:[], asset, manifest:first.hash,
             title:basename(first.source.path), simulated, durationMs:first.source.durationMs,
             stream:first.source.audioStreamIndex }, 'ready');
@@ -168,7 +184,8 @@ export function openStudio(base, observe = readActivity) {
             return input;
         } catch (e) {
             checkpoint(job);
-            commit(job, 'stale', {restorePhase:job.phase === 'analyzing' ? 'paused' : job.phase});
+            commit(job, 'stale', {restorePhase:job.phase === 'analyzing' ? 'paused' : job.phase,
+                ...(!job.edition && {modelEvidence:null})});
             throw new StudioError(phases.stale);
         }
     }
@@ -201,11 +218,13 @@ export function openStudio(base, observe = readActivity) {
             throw Object.assign(new StudioError('Zeiten, Überschneidungen und Text prüfen. Höchstens zwei Zeilen mit je 42 Zeichen.'),
                 { validation:true });
         }
-        return commit(job, job.rows.every(r => r.reviewed) ? 'checked' : 'review');
+        // The separate, temporary MED demonstration has no inference claim.
+        return commit(job, job.rows.every(r => r.reviewed) ? 'checked' : 'review',
+            modelOrigin(job) === 'pilot' ? {} : {modelEvidence:null});
     }
     async function approve(cmd) {
         const job = expect(cmd, ['checked']);
-        ensure(!job.simulated && job.modelEvidence && cmd.confirmed === true,
+        ensure(['local','pilot'].includes(modelOrigin(job)) && cmd.confirmed === true,
             'Eine belegte lokale Übersetzung und die ausdrückliche Bestätigung sind erforderlich.');
         const original = await current(job);
         const edition = stageEdition(base, original, job);
@@ -226,7 +245,7 @@ export function openStudio(base, observe = readActivity) {
         case 'pause': job = commit(expect(cmd, ['analyzing']), 'paused'); break;
         case 'cancel': {
             const old = expect(cmd, ['ready','analyzing','paused','failed','review','checked']);
-            job = commit(old, 'cancelled', {restorePhase:old.phase === 'analyzing' ? 'paused' : old.phase});
+            job = commit(old, 'cancelled', {restorePhase:old.phase === 'analyzing' ? 'paused' : old.phase, modelEvidence:null});
             break;
         }
         case 'edit': job = edit(cmd); break;
@@ -236,20 +255,49 @@ export function openStudio(base, observe = readActivity) {
         }
         return { ok:true, selected:job?.id ?? null, jobs:list() };
     }
-    // The local WPF process cannot assert inference by setting a model label.
-    // Only the trusted host may inspect a separately captured local response,
-    // verify its binding and attest it. No provider is configured by default.
+    function modelInput(job, {film,rows}) {
+        ensure(!simulatedModel(film.model) && ['ollama','llama.cpp'].includes(film.backend) &&
+            localMetadata(film) && localMetadata(rows));
+        return Object.freeze({ assetRevision:job.asset, manifest:job.manifest, audioIndex:job.stream,
+            model:film.model, backend:film.backend, id:job.id, version:job.version,
+            activityHash:job.activityHash, draftHash:job.draftHash, reviewHash:digest(job.rows),
+            editedTranslations:job.rows.filter((r,i) => r.de !== rows[i].de).length });
+    }
+    async function modelBinding(cmd) {
+        const job = expect(cmd, ['review','checked']);
+        ensure(modelOrigin(job) === 'unverified');
+        return modelInput(job,await current(job));
+    }
+    function modelReceipt(cmd) {
+        const job = expect(cmd, ['review','checked','approved','sending','deliveryReview','verified']);
+        return modelOrigin(job) === 'local' ? {...job.modelEvidence} : null;
+    }
     async function verifyModelRun(cmd, verify) {
         const job = expect(cmd, ['review','checked']);
-        ensure(!job.simulated && !job.modelEvidence && typeof verify === 'function');
-        const { film } = await current(job);
-        const input = Object.freeze({ assetRevision:job.asset, manifest:job.manifest, audioIndex:job.stream,
-            model:film.model, backend:film.backend });
-        const proof = await verify(input);
-        ensure(proof?.local === true && validHash(proof.responseHash) && validHash(proof.modelHash) &&
-            proof.bindingHash === digest(input));
+        ensure(modelOrigin(job) === 'unverified' && typeof verify === 'function');
+        const original = await current(job);
+        const {film} = original;
+        let evidence;
+        if (isModelVerifier(verify)) {
+            const input = modelInput(job,original);
+            evidence = { ...verify(input,original.rows), reviewHash:input.reviewHash,
+                editedTranslations:input.editedTranslations, version:job.version };
+            evidence.scopeHash = receiptScope(job,evidence);
+        } else {
+            // Compatibility only for the isolated MED-1.2c.2 pilot with its
+            // synthetic observer. A generic host callback cannot verify a run.
+            ensure(localMetadata(film) && localMetadata(original.rows) && observe !== readActivity &&
+                base.startsWith(temporary) && job.folder.startsWith(temporary) &&
+                film.source.path.startsWith(temporary) && film.model === 'local-fixture' && film.backend === 'ollama');
+            const input = Object.freeze({assetRevision:job.asset,manifest:job.manifest,audioIndex:job.stream,
+                model:film.model,backend:film.backend});
+            const proof = await verify(input);
+            ensure(proof?.local === true && validHash(proof.responseHash) && validHash(proof.modelHash) &&
+                proof.bindingHash === digest(input));
+            evidence = {schema:'pilot-fixture',hash:digest(proof)};
+        }
         await current(job);
-        return publicState(commit(job, job.phase, {modelEvidence:digest(proof)}));
+        return publicState(commit(job, job.phase, {modelEvidence:evidence}));
     }
 
     // A trusted host must independently bind the exact edition and supply a
@@ -262,6 +310,9 @@ export function openStudio(base, observe = readActivity) {
     }
     async function dispatch(cmd, { outbox, targetJob, approval, endpoint, signal, singleAttempt = false }) {
         let job = expect(cmd, ['approved','sending']);
+        // A previous unsent approval with only the old hash is not a local
+        // attestation. Do not rewrite or abandon an existing send operation.
+        if (job.phase === 'approved') ensure(['local','pilot'].includes(modelOrigin(job)));
         const { target, expectedPreviousRevision } = targetJob;
         const scope = digest([Object.entries(target).sort(), expectedPreviousRevision]);
         ensure(target.assetRevision === job.asset && target.audioIndex === job.stream &&
@@ -314,6 +365,7 @@ export function openStudio(base, observe = readActivity) {
         return publicState(commit(job, verified ? 'verified' : 'deliveryReview',
             { receipt: verified ? {revision:receipt.revision, verifiedAt:receipt.verifiedAt} : null }));
     }
-    return { execute, binding, verifyModelRun, dispatch:(cmd, connection) => exclusive(cmd, () => dispatch(cmd, connection)),
+    return { execute, binding, modelBinding, modelReceipt, verifyModelRun,
+        dispatch:(cmd, connection) => exclusive(cmd, () => dispatch(cmd, connection)),
         close:() => db.close() };
 }

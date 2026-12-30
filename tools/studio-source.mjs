@@ -83,7 +83,9 @@ export function stageEdition(base, original, job) {
     const { rows, durationMs } = job;
     check(rows.every(r => r.reviewed));
     const srt = render(rows, durationMs);
-    if (!srt) return { decision:'not_required', evidence:digest([job.id, job.version, rows]) };
+    const origin = job.modelEvidence?.schema === 'studio-translation-v1' ?
+        { studioModelEvidence:digest(job.modelEvidence) } : {};
+    if (!srt) return { decision:'not_required', evidence:digest([job.id, job.version, rows, ...Object.values(origin)]) };
     const folder = mkdtempSync(join(base, 'edition-'));
     const write = (name, value) => writeFileSync(join(folder, name), value, { flag:'wx', flush:true });
     for (const [name, content] of Object.entries(original.blobs)) write(name, content);
@@ -97,7 +99,7 @@ export function stageEdition(base, original, job) {
     write('Redaktion.json', JSON.stringify({ version:1, reviewedIds,
         filmSha256:sha256(original.blobs['film.json']), reviewSha256:sha256(original.blobs['review.json']),
         editedSha256:sha256(srt), approvedSha256:sha256(srt),
-        finalBlockHashes:srt.split('\r\n\r\n').map(sha256), studioVersion:job.version, studioReview:digest(rows) }));
+        finalBlockHashes:srt.split('\r\n\r\n').map(sha256), studioVersion:job.version, studioReview:digest(rows), ...origin }));
     const proof = editorialApproval(folder);
     check(proof.contents.equals(Buffer.from(srt)));
     return { decision:'publish', folder, evidence:proof.receiptSha256, sha256:sha256(srt) };
