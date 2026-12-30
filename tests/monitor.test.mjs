@@ -8,6 +8,35 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, readFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+test('studio distinguishes delayed updates, pause, recovery and completion', {
+    skip: process.platform !== 'win32',
+}, () => {
+    const result = spawnSync('pwsh', ['-NoProfile', '-Command', `
+        $ErrorActionPreference = 'Stop'
+        . ./whisper-library.ps1
+        $live = @{running=$true}
+        Resolve-StudioState $live $false $false $true 2 1 0 299
+        Resolve-StudioState $live $false $false $false 2 1 0 300
+        Resolve-StudioState $live $false $true $false 2 1 0 301
+        $live.stopRequested=$true
+        Resolve-StudioState $live $false $false $false 2 1 0 1
+        Resolve-StudioState @{stopped=$true} $false $false $true 2 1 0 1
+        Resolve-StudioState @{} $false $false $true 2 1 0 1
+        Resolve-StudioState @{} $false $false $false 2 1 0 1
+        Resolve-StudioState @{} $false $false $false 2 2 1 1
+        Resolve-StudioState @{} $false $false $false 2 2 0 1
+        Resolve-StudioState @{} $false $false $false 0 0 0 1
+        Resolve-StudioState @{} $true $false $false 2 0 0 1
+        Resolve-StudioState @{running=$true;phase='Suche'} $false $false $false 0 0 0 1
+        Resolve-StudioState @{running=$true;phase='Vorbereitung'} $false $false $false 0 0 0 1
+    `], { cwd: new URL('../', import.meta.url), encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\s+/), [
+        'active', 'stale', 'interrupted', 'stopping', 'paused', 'failed', 'interrupted',
+        'review', 'done', 'empty', 'preview', 'scan', 'preflight',
+    ]);
+});
+
 test('monitor filters films, binds individual approvals to edits and recovers after a crash', {
     skip: process.platform !== 'win32',
 }, t => {
@@ -46,7 +75,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 . ./whisper-library.ps1
 Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path -VerifyActions {
     if ($save.Enabled -or $state.dirty) { throw 'Loading a draft must not mark it as changed.' }
-    if ($state.percent -ne 66 -or $counts.Text -notmatch '2 / 3 erledigt' -or $status.Text -notmatch 'Fehler') {
+    if ($state.percent -ne 66 -or $totalText.Text -ne '2 von 3 erledigt' -or $status.Text -notmatch 'Fehler') {
         throw 'A partial failure must not look complete.'
     }
     if ($reviewGrid.RowCount -ne 5 -or $reviewHint.Text -notmatch 'Musik / Gesang 1') { throw 'Music hidden in review.' }
@@ -168,10 +197,19 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
     $onlyFailure = @{running=$false; items=@(@{path=$snapshot.items[2].path;phase='Prüfung nötig';percent=100;error='Tonspur fehlt'})}
     $onlyFailure | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
     Show-QueueSnapshot -Force
-    if ($state.percent -ne 0 -or $counts.Text -notmatch '0 / 1 erledigt.*1 Fehler' -or $status.Text -notmatch 'Fehler') {
+    if ($state.percent -ne 0 -or $totalText.Text -ne '0 von 1 erledigt' -or $counts.Text -notmatch '1 Fehler' -or $status.Text -notmatch 'Fehler') {
         throw 'Manual single failure counted as completed.'
     }
     $state.auto = $true
+    $snapshot.error = 'Status passt nicht zur aktiven Warteschlange.'
+    $snapshot.items[2].phase = 'Unterbrochen'
+    $snapshot.items[2].error = ''
+    $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
+    Show-QueueSnapshot -Force
+    if ($autoStart.Text -ne 'Fortsetzen' -or $status.Text -notmatch '1 offen' -or $detail.Text -notmatch 'Fortsetzen') {
+        throw 'A previous incompatible worker status needs a clear recovery action.'
+    }
+    $snapshot.error = ''
     $snapshot.running = $true
     $snapshot.ownerPid = $PID
     $snapshot.runId = [guid]::NewGuid().ToString()
@@ -183,11 +221,32 @@ Show-WhisperLibrary $null -Verify -VerifyStatus (Resolve-Path fixture.json).Path
     [IO.File]::WriteAllText($autoLock, "$PID")
     Show-QueueSnapshot -Force
     if (!$stop.Enabled -or $state.percent -eq 100) { throw 'Active run is not stoppable or rounds to 100.' }
+    foreach ($phaseName in 'Spracherkennung gegenprüfen','Bedeutung prüfen') {
+        $snapshot.items[2].phase = $phaseName
+        $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
+        Show-QueueSnapshot -Force
+        if (!$detail.Text.StartsWith($phaseLabels[$phaseName]) -or $state.visual -ne 'active' -or !$stop.Enabled) { throw 'Missing active QA step.' }
+    }
     [IO.File]::Delete($autoLock)
     Show-QueueSnapshot
     if ($stop.Enabled -or $autoStart.Text -ne 'Fortsetzen' -or $queue.Rows[2].Tag.phase -ne 'Unterbrochen') {
         throw 'Stale snapshot must expose resume after worker loss.'
     }
+    $snapshot.running = $false
+    $snapshot.error = 'Status passt nicht zur aktiven Warteschlange.'
+    $snapshot.items = @(
+        @{path='Test-A.mkv';phase='Prüfung nötig';percent=36;error='Leere Whisper-Zeitspanne bei 00:41:20,000.'}
+        @{path='Test-B.mkv';phase='Unterbrochen';percent=1}
+        @{path='Test-C.mkv';phase='Vorhandene deutsche Spur';percent=100}
+    ) + @(1..627 | ForEach-Object { @{path="Wartet$_.mkv";phase='Wartet';percent=0} })
+    $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $state.status
+    Show-QueueSnapshot -Force
+    if ($queue.RowCount -ne 630 -or $totalText.Text -ne '1 von 630 erledigt' -or $counts.Text -notmatch '1 Fehler' -or
+        $status.Text -notmatch '628 offen' -or $autoStart.Text -ne 'Fortsetzen') { throw 'Incorrect 630-film recovery state.' }
+    Toggle-FilmProblems
+    if ($queue.RowCount -ne 1 -or $queue.Rows[0].Cells[5].Value -notmatch '00:41:20') { throw 'Missing time on failed film.' }
+    Toggle-FilmProblems
+    if ($queue.RowCount -ne 630) { throw 'Unable to return to full list.' }
     $state.status = Join-Path $monitorFolder 'selection-C.json'
     try { Resume-Selection; throw 'Missing selection must never start drive analysis.' }
     catch { if ($_.Exception.Message -notmatch 'Filmauswahl') { throw } }

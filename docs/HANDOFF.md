@@ -2,7 +2,29 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Zusammenführung vom 30. Dezember 2026
+
+Die Windows-Entwicklung und der frühere Zweig für die Startprüfung sind zusammengeführt. Vor dem Arbeiten auch unversionierte Änderungen prüfen. Ausschließlich in einer separaten Kopie testen. Bestehende Installationen, Entwürfe und pausierte Warteschlangen bleiben unangetastet.
+
+- Die isolierte Windows-Suite bestand mit 124 von 124 Tests. Der Pipeline-Test nutzte FFmpeg, Whisper Vulkan und die mitgelieferte Sprachprobe. Die Übersetzung und Fehlerantworten waren simuliert.
+- Die Prüfung der Werkzeuge samt Modellprüfsumme bestand. Die vollständige Startprüfung meldete bei der Abnahme einen nicht erreichbaren lokalen Ollama-Dienst. Ein echter Übersetzungslauf und die Qualitätsprüfung über eine große Bibliothek stehen aus.
+- Die GitHub-Prüfung verwendet synthetische Eingaben. Ohne installierte GPU-Komponenten überspringt sie die lokale Pipeline. Ein erfolgreicher Quellcodeabgleich aktualisiert keine laufende Installation.
+
+## Arbeitsstand vom 22. Dezember 2026
+
+Bei Dateisperren zuerst die Tests in `tests/resilience.test.mjs`, `tests/auto.test.mjs` und `tests/pipeline.test.mjs` ausführen. Die Windows-Tests blockieren echte Dateihandles. Der Pipeline-Test verwendet FFmpeg und Vulkan mit einer Testaufnahme sowie simulierte Modellantworten und HTTP-Fehler. Er prüft die Wiederverwendung des Audioergebnisses und den Entwurf ohne Veröffentlichung. Für die Ergebnisqualität bleibt eine separate Prüfung am Originalton erforderlich.
+
+Ein aktiver Koordinator lädt den Worker je Achterblock neu. Änderungen in `auto.mjs` greifen erst beim nächsten regulären Start. Die aktive Gesamtstatusdatei darf nicht von einem zweiten Prozess korrigiert werden.
+
 ## Arbeitsstand vom 21. Dezember 2026
+
+### Wiederanlauf und Tonprüfung
+
+Die sieben zuletzt fehlgeschlagenen Filme des autorisierten Testlaufs wurden in der Entwicklungskopie mit Whisper Vulkan, YAMNet und lokalem Ollama erneut verarbeitet. Alle sieben erreichten die redaktionelle Prüfung. Neun Übersetzungsvorschläge aus zwei Filmen wurden am Originalton gegengehört. Bei fünf Filmen verblieb nach der Prüfung kein Vorschlag. Das ist kein Nachweis vollständiger Erkennung. Die Stichproben dienten auch zum Anpassen der Regeln und sind kein unabhängiger Abschlusstest.
+
+- Erneute Verarbeitung über `node auto.mjs run "<Ordner>" --retry-failed-first` nur für den vorherigen, gestoppten oder abgeschlossenen Ordner. Ein laufender Worker lädt neue Regeln erst beim nächsten Start. Intakte abgeschlossene Ergebnisse werden übernommen. Redaktionelle Fassungen und Freigaben schützen.
+- Ein kurzer Zweitdurchlauf prüft den Wortlaut, bei einzelnen Wörtern zusätzlich die Sicherheit der Erkennung. Ein überlappender gleichlautender deutscher Originalsatz kann eine Rückübersetzung entlarven. Bei digitaler Stille kann Whisper zweimal denselben Text erfinden. Deshalb wird der Pegel im tatsächlichen Zeitfenster des Vorschlags geprüft.
+- Die Tests mit echten Filmen ergänzen die automatisierte Suite. In `pipeline.test.mjs` sind Whisper und FFmpeg echt, die Modellantworten simuliert. Für weitere Bewertungen zusätzliche, ungesehene Filmstellen mit bekannten Dialogen, Gesang und Effekten heranziehen. Zurückgehaltene echte Dialoge gesondert zählen.
 
 Diese Übersicht trennt lokal getestete Funktionen von offenen Abnahmekriterien. Arbeite bei eigenen Tests mit einer frischen Projektkopie und separaten Testmedien.
 

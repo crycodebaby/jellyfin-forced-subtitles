@@ -20,6 +20,7 @@
 !/docs/
 !/docs/*.md
 !/docs/monitor.png
+!/docs/studio.gif
 !/CHANGELOG.md
 !/tools/
 !/tools/scene-test.mjs

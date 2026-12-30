@@ -21,7 +21,8 @@ const send = data => console.log(JSON.stringify(data));
 const excluded = /^(?:\.|\$|Windows$|WindowsApps$|Program Files(?: \(x86\))?$|Users$|ProgramData$|Recovery$|System Volume Information$|AppData$|PerfLogs$|node_modules$|Config\.Msi$|extras?$|trailers?$|samples?$|featurettes?$|behind[- ]the[- ]scenes$|deleted[- ]scenes$|interviews?$|scenes$|shorts$|other$|bonus$)/i;
 const done = new Set(['Zur Prüfung', 'Keine Vorschläge', 'Eingespielt']);
 const skipped = new Set(['Vorhandene deutsche Spur', 'Übersprungen']);
-const active = new Set(['Film prüfen', 'Whisper analysiert', 'Deutsch vorbereiten', 'Ergebnis speichern']);
+const active = new Set(['Film prüfen', 'Whisper analysiert', 'Spracherkennung gegenprüfen',
+    'Deutsch vorbereiten', 'Bedeutung prüfen', 'Ergebnis speichern']);
 const extensions = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'webm', 'ts', 'm2ts', 'mpg', 'mpeg']);
 const collator = new Intl.Collator('de', { numeric: true });
 const snapshots = new Map();
@@ -30,18 +31,26 @@ const reject = (item, error) => Object.assign(item, { phase: 'Prüfung nötig', 
 // Antivirus and the monitor can hold a Windows handle briefly. Never remove the
 // previous valid snapshot to make room for a new one.
 const waitBuffer = new Int32Array(new SharedArrayBuffer(4));
-function save(file, value) {
+const locked = error => ['EPERM', 'EBUSY', 'EACCES'].includes(error?.code);
+function withDiskRetry(action) {
+    for (let retry = 0; ; retry++) {
+        try { return action(); }
+        catch (e) {
+            if (retry >= 9 || !locked(e)) throw e;
+            Atomics.wait(waitBuffer, 0, 0, Math.min(500, 10 * 2 ** retry));
+        }
+    }
+}
+function save(file, value, required = true) {
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
         writeFileSync(tmp, JSON.stringify(value), { flag: 'wx', flush: true });
-        for (let retry = 0; ; retry++) {
-            try { renameSync(tmp, file); break; }
-            catch (e) {
-                if (retry >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
-                Atomics.wait(waitBuffer, 0, 0, 10 * 2 ** retry);
-            }
-        }
-    } finally { rmSync(tmp, { force: true }); }
+        if (required) withDiskRetry(() => renameSync(tmp, file));
+        else renameSync(tmp, file);
+    } finally {
+        try { rmSync(tmp, { force: true }); }
+        catch (e) { console.warn('Temporäre Datei konnte nicht entfernt werden:', e.message); }
+    }
 }
 
 function alive(file) {
@@ -133,9 +142,17 @@ function summary(state) {
     return state;
 }
 
-function persist(state) {
+let pendingStatus = false;
+function persist(state, required = true) {
     state.updatedUtc = new Date().toISOString();
-    save(status, summary(state));
+    try {
+        save(status, summary(state), required);
+        pendingStatus = false;
+    } catch (e) {
+        if (required || !locked(e)) throw e;
+        if (!pendingStatus) console.warn('Anzeige verzögert. Verarbeitung läuft weiter.', e.code);
+        pendingStatus = true;
+    }
 }
 
 function existingSubtitle(path, item) {
@@ -162,6 +179,8 @@ function cachedItem(path, ledger) {
 
     // A ledger row alone is insufficient after a crash, source replacement or manual cache cleanup.
     const previous = ledger[key];
+    // Let untouched films and interrupted work through before retrying failures.
+    if (previous?.phase === 'Prüfung nötig') item.retryLast = true;
     const folder = previous?.folder;
     if (done.has(previous?.phase) && typeof folder === 'string' && dirname(folder) === queue && existsSync(folder)
         && !lstatSync(folder).isSymbolicLink() && isComplete(folder)) {
@@ -197,7 +216,7 @@ async function scan(state, preview) {
         if (preview) return false;
         if (existsSync(stop)) return true;
         if (performance.now() - updated >= 1500) {
-            persist(state);
+            persist(state, false);
             updated = performance.now();
         }
         return false;
@@ -285,8 +304,8 @@ async function batch(state, items) {
     const input = join(dir, 'batch.json');
     const output = join(dir, 'batch-status.json');
     const pause = output + '.stop';
-    rmSync(output, { force: true });
-    rmSync(pause, { force: true });
+    withDiskRetry(() => rmSync(output, { force: true }));
+    withDiskRetry(() => rmSync(pause, { force: true }));
     if (existsSync(stop)) return;
     save(input, items.map(({ path }) => ({ path, skipExisting: true })));
     let last = '', lastWrite = 0;
@@ -296,7 +315,12 @@ async function batch(state, items) {
             persist(state);
         }
         if (!existsSync(output)) return;
-        const data = read(output);
+        let data;
+        try { data = final ? withDiskRetry(() => read(output)) : read(output); }
+        catch (e) {
+            if (!final && locked(e)) return;
+            throw e;
+        }
         if (!Array.isArray(data?.items) || data.items.length !== items.length ||
             typeof data.running !== 'boolean' || typeof data.stopped !== 'boolean' ||
             data.items.some((x, i) => x?.path !== items[i].path ||
@@ -306,14 +330,14 @@ async function batch(state, items) {
             throw new Error('Status passt nicht zur aktiven Warteschlange.');
         }
         const snapshot = JSON.stringify(data.items);
-        if (last !== snapshot) {
+        if (last !== snapshot || pendingStatus || final) {
             // Phase changes are immediate. Limit full-library writes for pure
             // percentage updates during long films.
             if (!final && performance.now() - lastWrite < 4000 && last &&
                 data.items.every((v, i) => items[i].phase === v.phase)) return data;
             last = snapshot;
             data.items.forEach((v, i) => Object.assign(items[i], v));
-            persist(state);
+            persist(state, final);
             lastWrite = performance.now();
         }
         return data;
@@ -328,7 +352,7 @@ async function batch(state, items) {
     }
 }
 
-async function run(input, preview) {
+async function run(input, preview, retryFirst = false) {
     const state = { root: localFolder(input), running: !preview, stopped: false, error: '', phase: preview ? 'Vorschau' : 'Suche',
         items: [], issueCount: 0, issues: [], startedUtc: new Date().toISOString(), scannedFolders: 0,
         scannedEntries: 0, scanComplete: false, ownerPid: process.pid, runId: randomUUID() };
@@ -345,6 +369,15 @@ async function run(input, preview) {
     const pause = () => requestStop(stop);
     try {
         if (alive(join(queue, 'queue.lock'))) throw new Error('Warteschlange bereits aktiv.');
+        const priority = new Map();
+        if (retryFirst) {
+            const previous = read(status);
+            if (previous.root !== state.root || previous.running) throw new Error('Wiederholung erfordert einen beendeten Lauf desselben Ordners.');
+            for (const item of previous.items) {
+                if (item.phase === 'Prüfung nötig') priority.set(item.path, previous.items.length + priority.size + 1);
+                else if (item.retryLast) priority.set(item.path, priority.size + 1);
+            }
+        }
         rmSync(stop, { force: true });
         save(lock, process.pid);
         process.on('SIGINT', pause);
@@ -352,12 +385,14 @@ async function run(input, preview) {
         try {
             persist(state);
             await scan(state, false);
-            const pending = state.items.filter(i => i.phase === 'Wartet');
+            const pending = state.items.filter(i => i.phase === 'Wartet')
+                .sort((a,b) => (priority.get(b.path) ?? 0) - (priority.get(a.path) ?? 0) ||
+                    Number(!!a.retryLast) - Number(!!b.retryLast));
             if (pending.length && !existsSync(stop)) {
                 state.phase = 'Vorbereitung';
                 persist(state);
                 checkDisk();
-                const check = await worker(['doctor.mjs']);
+                const check = await worker(['doctor.mjs', '--tools-only']);
                 if (check.code !== 0) throw new Error(check.error);
                 state.phase = 'Analyse';
                 persist(state);
@@ -394,8 +429,8 @@ async function run(input, preview) {
 
 try {
     const [mode, input, flag, ...rest] = process.argv.slice(2);
-    if (mode === 'run' && input && !rest.length && (flag === undefined || flag === '--dry-run')) {
-        await run(input, !!flag);
+    if (mode === 'run' && input && !rest.length && [undefined, '--dry-run', '--retry-failed-first'].includes(flag)) {
+        await run(input, flag === '--dry-run', flag === '--retry-failed-first');
     } else if (mode === 'stop' && !flag && !rest.length) {
         const state = existsSync(status) ? read(status) : null;
         if (input && input !== state?.runId) throw new Error('Der ausgewählte Lauf ist nicht mehr aktiv.');
@@ -410,7 +445,7 @@ try {
         }
         summary(state);
         send(state);
-    } else throw new Error('Aufruf: node auto.mjs run <Ordner> [--dry-run] | stop [runId] | status');
+    } else throw new Error('Aufruf: node auto.mjs run <Ordner> [--dry-run|--retry-failed-first] | stop [runId] | status');
 } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

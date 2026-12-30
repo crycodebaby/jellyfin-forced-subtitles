@@ -1,6 +1,6 @@
 # Einstieg für Entwicklungsagenten
 
-Arbeite in einer separaten Windows-Projektkopie. Nutze für Tests ein eigenes Arbeitsverzeichnis mit temporären Mediendateien. Verwende weiterhin ggml-large-v3-turbo-q5_0.bin.
+Arbeite in einer separaten Windows-Projektkopie. Nutze für Tests ein eigenes Arbeitsverzeichnis mit eigenem `runs/` und temporären Mediendateien. Bestehende Installationen und pausierte Warteschlangen bleiben unangetastet. Verwende weiterhin ggml-large-v3-turbo-q5_0.bin.
 
 ## Kontext gezielt laden
 
@@ -15,6 +15,7 @@ Arbeite in einer separaten Windows-Projektkopie. Nutze für Tests ein eigenes Ar
 | Suche, Stopp, Wiederanlauf | `auto.mjs`, `runQueue` in `subtitle-queue.mjs` | `auto.test.mjs` |
 | Freigabe und Dateischutz | `publish`, `Test-FilmSubtitles.ps1` | `safety.test.mjs` |
 | Monitor und Filmauswahl | `whisper-library.ps1`, `whisper-monitor.ps1` | `monitor.test.mjs`, `queue.test.mjs`, `safety.test.mjs` |
+| Startprüfung und Modellliste | `doctor.mjs`, `checkInstallation` und `listLocalModels` in `subtitle-queue.mjs` | `doctor.test.mjs` |
 | Einrichtung und SRT-Validierung | `Setup.ps1`, `Test-FilmSubtitles.ps1` | `release.test.mjs` |
 | Auswertung von Messreihen | `Benchmark.ps1` | `benchmark.test.mjs` |
 | GPU und Zwischenspeicher | `transcribeGroup`, `Benchmark.ps1` | `pipeline.test.mjs` |

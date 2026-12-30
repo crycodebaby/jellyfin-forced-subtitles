@@ -1,6 +1,18 @@
 # Änderungen
 
+## Zusammenführung vom 30. Dezember 2026
+
+- Die Startprüfung prüft das Whisper-Modell und die lokale Modellliste. Der Aufruf mit `--tools-only` funktioniert ohne laufenden Übersetzungsdienst.
+- Automatik und Einzelaufträge lehnen gemeldete Remote-Modelle ab. Ein Fehler eines laufenden Dienstes startet keine zweite Ollama-Instanz.
+- Die Windows-Prüfungen decken den Wiederanlauf bei gesperrten Dateien, die getrennte Fortschrittsanzeige und die Verarbeitung unsicherer Übersetzungen ab.
+
 ## Windows-Beta vom 21. Dezember 2026
+
+### Automatik fortsetzen
+
+- Sprach- und Bedeutungsprüfung laufen als reguläre Schritte der Automatik. Der Monitor zeigt bei Abbrüchen getrennt, wie viele Filme offen und wie viele fehlgeschlagen sind.
+- Der Fehlerzähler filtert die Liste. Beim Neustart kommen zuvor fehlgeschlagene Filme zuletzt.
+- Fehlende Dauer bei einzelnen Whisper-Wörtern führt zu einer Hörposition für die manuelle Prüfung. Der Film läuft weiter. Umgekehrte oder ungültige Zeitstempel bleiben Fehler.
 
 ### Für den ersten Start
 

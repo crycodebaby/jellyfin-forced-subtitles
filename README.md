@@ -9,9 +9,11 @@ Ein Film läuft auf Deutsch. Für ein kurzes Gespräch wechseln zwei Figuren ins
 > **Beta · Windows x64 · Vulkan · Deutsche Oberfläche**
 > Die Anwendung läuft eigenständig auf deinem PC. Du brauchst weder ein Jellyfin-Plugin noch einen API-Schlüssel. Die ZIP enthält den Quellcode. Die Modelle werden bei der Einrichtung separat geladen.
 
-![Der Windows-Monitor zeigt Filmstatus, Originaldialog, deutschen Entwurf und offene Prüfungen](docs/monitor.png)
+![Whisper Studio mit Filmfortschritt, Warteschlange und Fehlermeldung](docs/studio.gif)
 
-*Beispiel mit fiktiven Filmen. Oben siehst du den Fortschritt, unten die Stellen des ausgewählten Films. „3 / 3 erledigt“ bedeutet, dass die Analyse beendet ist. Drei Zeilen warten hier noch auf deine Entscheidung.*
+*Beispieldaten, zeitlich gerafft.* Links siehst du die Phase des aktuellen Films, rechts die gesamte Warteschlange. **Zum Film** springt zur aktiven Zeile. **Fehler öffnen** zeigt den betroffenen Titel.
+
+Nach fünf Minuten ohne neue Statusmeldung wechselt die Anzeige in einen Wartezustand. Das allein bedeutet noch keinen Absturz. Der Monitor hält die Verarbeitung dabei nicht an. Für eine ruhige Darstellung setze vor dem Start in PowerShell `$env:JFS_REDUCED_MOTION = 1`.
 
 ## Vom Dialog zur Untertitelspur
 
@@ -57,6 +59,8 @@ node tools/music/install.mjs
 node tools/music/install.mjs --verify
 ```
 
+Die Automatik prüft die Werkzeuge nach der Ordnersuche, bevor sie den ersten Auftrag startet. Ist Ollama ausgeschaltet, kann der erste Analyseauftrag es bei abgewiesener Verbindung lokal starten. Bei einer fehlerhaften Antwort eines laufenden Dienstes bleibt die Analyse angehalten. Prüfe dann den Dienst und wiederhole die Startprüfung.
+
 ### Was das Setup lädt
 
 Das Skript prüft neue Downloads per SHA-256, entpackt [whisper.cpp mit Vulkan](https://github.com/SubtitleEdit/support-files/releases/tag/whispercpp-197) und installiert [Large V3 Turbo Q5_0](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin) sowie die [JFK-Sprachprobe](https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav) im Projektordner. Bereits vorhandene Programmordner bleiben erhalten.
@@ -72,7 +76,7 @@ ollama list
 ./run-whisper.ps1 -InputFile ./samples/jfk.wav -Language en -DurationSeconds 11
 ```
 
-`-VerifyOnly` vergleicht Whisper, Sprachprobe und Modell mit den erwarteten SHA-256-Prüfsummen, ohne Dateien herunterzuladen. Die Startprüfung kontrolliert die lokalen Werkzeuge. Prüfe in der Modellliste, ob `qwen3.5:9b-q8_0` verfügbar ist. Der letzte Aufruf erzeugt unter `runs/` eine englische `raw.srt`. Er testet die Spracherkennung ohne Übersetzung.
+`-VerifyOnly` vergleicht Whisper, Sprachprobe und Modell mit den erwarteten SHA-256-Prüfsummen, ohne Dateien herunterzuladen. Die Startprüfung kontrolliert die Werkzeuge, die Prüfsumme des Whisper-Modells und die Modellliste des gewählten lokalen Übersetzungsdienstes. Sie startet keinen Server und liest keine Filmordner. Wenn du nur die Installation ohne laufenden Übersetzungsdienst prüfen willst, verwende `node doctor.mjs --tools-only`. Der letzte Aufruf erzeugt unter `runs/` eine englische `raw.srt`. Er testet die Spracherkennung ohne Übersetzung.
 
 ### Alternative für einen vorhandenen llama.cpp-Server
 
@@ -89,7 +93,7 @@ In diesem Modus entfallen Ollama-Installation, `ollama pull` und `ollama list`. 
 
 ## Erster Film
 
-1. Öffne **Whisper-Monitor.cmd** und wähle in der **Automatik** mit **Ordner wählen…** einen kleinen Filmordner. **Nur Filme zählen** zeigt, welche Filme einschließlich Unterordnern erfasst werden.
+1. Öffne **Whisper-Monitor.cmd** und wähle in der **Automatik** mit **Ordner wählen** einen kleinen Filmordner. **Filme zählen** zeigt, welche Filme einschließlich Unterordnern erfasst werden.
 2. Prüfe den Umfang und klicke **Automatik starten**. Für einzelne Titel aus einer großen Bibliothek nutze stattdessen die [Jellyfin-Auswahl](WORKFLOW.md#einzelne-titel-aus-jellyfin).
 3. Öffne **Nächsten Entwurf prüfen** und filtere nach **Noch zu prüfen**. Vergleiche Namen, Aussage und Zeitmarken mit der Szene. Bearbeite den Entwurf bei Bedarf und bestätige jede relevante Stelle mit **Strg+Enter**. Auch bewusst ausgelassene Zeilen müssen geprüft werden. Änderungen an Text oder Zeit öffnen die betroffene Prüfung erneut.
 4. Bestätige **Für Jellyfin freigeben**. Aus `Film.mkv` und der geprüften Fassung entsteht das Dateipaar `Film.mkv` und `Film.de.forced.srt`. Die Videodatei bleibt unverändert.

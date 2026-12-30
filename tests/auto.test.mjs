@@ -254,6 +254,76 @@ test('new sidecars and competing cuts are checked after preflight', t => {
     assert.equal(existsSync(join(auto, 'batch.json')), false);
 });
 
+test('both review phases survive polling and a failed film is retried last', async t => {
+    const {media,dir,queue,auto,env}=fixture(t);
+    const files=['A','B','C'].map(name=>join(media,name+'.mkv'));
+    for (const f of files) writeFileSync(f,'demo');
+    writeFileSync(join(queue,'library-ledger.json'),JSON.stringify({[files[0].toLowerCase()]:{phase:'Prüfung nötig'}}));
+    writeFileSync(join(dir,'doctor.mjs'),'');
+    writeFileSync(join(dir,'subtitle-queue.mjs'),`
+        import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
+        import {setTimeout as wait} from 'node:timers/promises';
+        export const isComplete=()=>false;
+        if(process.argv[2]==='analyze'){
+            const items=JSON.parse(readFileSync(process.argv[3]));
+            const out=process.argv[4];
+            items.forEach(item=>Object.assign(item,{phase:'Wartet',percent:0}));
+            function save(running){writeFileSync(out+'.tmp',JSON.stringify({running,stopped:false,items}));renameSync(out+'.tmp',out)}
+            for(const phase of ['Spracherkennung gegenprüfen','Bedeutung prüfen']){
+                Object.assign(items[0],{phase,percent:phase.startsWith('B')?99:80});
+                save(true);
+                for(let n=0;n<150&&!existsSync(phase);n++)await wait(50);
+            }
+            items.forEach(item=>Object.assign(item,{phase:'Keine Vorschläge',percent:100}));
+            save(false);
+        }`);
+    const child=spawn(process.execPath,['auto.mjs','run',media],{cwd:dir,env,windowsHide:true,stdio:'ignore'});
+    const closed=once(child,'close');
+    t.after(()=>{if(child.exitCode===null)child.kill()});
+    for(const phase of ['Spracherkennung gegenprüfen','Bedeutung prüfen']){
+        let current;
+        for(let n=0;n<140&&child.exitCode===null;n++){
+            await sleep(50);
+            const status=join(auto,'status.json');
+            if(existsSync(status))current=JSON.parse(readFileSync(status)).current;
+            if(current?.phase===phase)break;
+        }
+        assert.equal(current?.phase,phase);
+        assert.equal(current.path,files[1]);
+        writeFileSync(join(dir,phase),'ok');
+    }
+    assert.equal((await closed)[0],0);
+    assert.equal(JSON.parse(readFileSync(join(auto,'status.json'))).completed,3);
+    assert.equal(JSON.parse(readFileSync(join(auto,'batch.json'))).at(-1).path,files[0]);
+});
+
+test('a locked library snapshot does not request stop or lose final results', { skip: process.platform !== 'win32' }, t => {
+    const { media, dir, cli, auto } = fixture(t);
+    writeFileSync(join(media, 'Film.mkv'), 'movie');
+    writeFileSync(join(dir, 'doctor.mjs'), '');
+    writeFileSync(join(dir, 'subtitle-queue.mjs'), `
+        import { openSync, closeSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+        import { setTimeout as wait } from 'node:timers/promises';
+        export const isComplete = () => false;
+        if (process.argv[2] === 'analyze') {
+            const items = JSON.parse(readFileSync(process.argv[3]));
+            const out = process.argv[4];
+            const fd = openSync('runs/auto/status.json', 'r');
+            items[0].phase = 'Whisper analysiert';
+            writeFileSync(out, JSON.stringify({running:true, stopped:false, items}));
+            await wait(2400);
+            closeSync(fd);
+            if (existsSync(out+'.stop') || existsSync('runs/auto/status.json.stop')) throw Error('unwanted stop');
+            items[0].phase = 'Keine Vorschläge';
+            items[0].percent = 100;
+            writeFileSync(out, JSON.stringify({running:false, stopped:false, items}));
+        }`);
+    const result = cli(['run', media]);
+    assert.equal(result.completed, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(JSON.parse(readFileSync(join(auto,'status.json'))).running, false);
+});
+
 test('a forged batch cannot redirect progress to a different film', t => {
     const { media, dir, cli } = fixture(t);
     writeFileSync(join(media, 'Film.mkv'), 'movie');
@@ -306,6 +376,21 @@ function syntheticWorker(dir) {
             renameSync(out + '.tmp', out);
         }`);
 }
+
+test('explicit retry prioritizes failed films only in the same stopped library', t => {
+    const {media,dir,auto,cli}=fixture(t);
+    syntheticWorker(dir);
+    const files=['A','B','C'].map(name=>join(media,name+'.mkv'));
+    for (const f of files) writeFileSync(f,'demo');
+    const previous={root:dir,running:false,items:[{path:files[2],phase:'Prüfung nötig'}]};
+    const save=()=>writeFileSync(join(auto,'status.json'),JSON.stringify(previous));
+    save();
+    assert.match(cli(['run',media,'--retry-failed-first'],false),/desselben Ordners/);
+    previous.root=media;
+    save();
+    cli(['run',media,'--retry-failed-first']);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir,'processed.txt'),'utf8')),[files[2],files[0],files[1]]);
+});
 
 test('a series of failures spanning two batches prevents further dispatch', t => {
     const { media, dir, cli, env } = fixture(t);

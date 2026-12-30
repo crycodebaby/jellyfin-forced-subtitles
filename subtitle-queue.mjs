@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { lstatSync, realpathSync } from 'node:fs';
+import { createReadStream, lstatSync, realpathSync } from 'node:fs';
 import { constants, appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, copyFileSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
 import { dirname, extname, join, parse, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,27 +13,50 @@ const model = process.env.JFS_TRANSLATION_MODEL || 'qwen3.5:9b-q8_0';
 const ollama = 'http://127.0.0.1:11434';
 const llamaPort = process.env.JFS_LLAMA_PORT;
 const backend = llamaPort ? 'llama.cpp' : 'ollama';
-if (llamaPort && (!/^[1-9]\d{0,4}$/.test(llamaPort) || Number(llamaPort) > 65535)) {
-    throw new Error('JFS_LLAMA_PORT muss eine lokale Portnummer zwischen 1 und 65535 sein.');
+function validatePort(port) {
+    if (port && (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)) {
+        throw new Error('JFS_LLAMA_PORT muss eine lokale Portnummer zwischen 1 und 65535 sein.');
+    }
 }
-const ffprobe = join(process.env.JFS_FFMPEG_DIR || join(process.env.ProgramFiles, 'Jellyfin', 'Server'), 'ffprobe.exe');
-const ffmpeg = join(process.env.JFS_FFMPEG_DIR || join(process.env.ProgramFiles, 'Jellyfin', 'Server'), 'ffmpeg.exe');
+validatePort(llamaPort);
+function mediaTools(env) {
+    const bin = env.JFS_FFMPEG_DIR || join(env.ProgramFiles || '', 'Jellyfin', 'Server');
+    return { ffprobe: join(bin, 'ffprobe.exe'), ffmpeg: join(bin, 'ffmpeg.exe'), pwsh: env.JFS_PWSH || 'pwsh' };
+}
+const { ffprobe, ffmpeg, pwsh } = mediaTools(process.env);
 const whisper = join(root, 'tools', 'whisper-vulkan', 'whisper-cli.exe');
 const whisperModel = join(root, 'models', 'ggml-large-v3-turbo-q5_0.bin');
-const pwsh = process.env.JFS_PWSH || 'pwsh';
+
+const expectedWhisperHash = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2';
+
+export async function verifyModel(path, digest = expectedWhisperHash) {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path)) hash.update(chunk);
+    if (hash.digest('hex') !== digest) throw new Error('Whisper-Modell beschädigt oder falsche Version. Setup prüfen.');
+}
 
 // Ollama is started and checked by analyze, which owns its lifecycle.
-export function checkInstallation() {
-    for (const file of [whisperModel, whisper, ffmpeg, ffprobe, join(root, 'Test-FilmSubtitles.ps1')]) {
+export function checkInstallation(env = process.env) {
+    batchSize(env.JFS_BATCH_SIZE);
+    validatePort(env.JFS_LLAMA_PORT);
+    if (process.platform !== 'win32' || process.arch !== 'x64' || Number(process.versions.node.split('.')[0]) < 24) {
+        throw new Error('Windows x64 und Node.js 24 oder neuer erforderlich.');
+    }
+    const { ffprobe, ffmpeg, pwsh } = mediaTools(env);
+    const engine = dirname(whisper);
+    for (const file of [whisperModel, whisper, join(engine, 'ggml-vulkan.dll'), join(engine, 'whisper.dll'),
+        ffmpeg, ffprobe, join(root, 'Test-FilmSubtitles.ps1')]) {
         const info = statSync(file, { throwIfNoEntry: false });
         if (!info?.isFile() || !info.size) throw new Error('Datei fehlt oder ist leer: ' + file);
     }
     for (const [file, args] of [[ffmpeg, ['-version']], [ffprobe, ['-version']],
-        [whisper, ['--help']], [pwsh, ['-NoProfile', '-Version']]]) {
+        [whisper, ['--help']], [pwsh, ['-NoProfile', '-NonInteractive', '-Command',
+            "if ($PSVersionTable.PSVersion -lt [version]'7.2') { exit 1 }"]]]) {
         const result = spawnSync(file, args, { windowsHide: true, timeout: 15000, stdio: 'ignore' });
         if (result.status !== 0) throw new Error('Startprüfung fehlgeschlagen: ' + file +
             ' (' + (result.error?.message ?? result.status) + ')');
     }
+    return whisperModel;
 }
 const read = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -47,17 +70,80 @@ function command(file, args) {
     return result.stdout.trim();
 }
 
-function atomicWrite(path, contents) {
+const sharingError = e => ['EPERM', 'EBUSY', 'EACCES'].includes(e?.code);
+const waitCell = new Int32Array(new SharedArrayBuffer(4));
+// Only the rename is replayed. Never unlink the previous good version.
+function atomicWrite(path, contents, durable = true) {
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
-        writeFileSync(temporary, contents, { flag: 'wx' });
-        renameSync(temporary, path);
+        writeFileSync(temporary, contents, { flag: 'wx', flush: durable });
+        for (let n = 0; ; n++) {
+            try { renameSync(temporary, path); break; }
+            catch (e) {
+                if (!durable || !sharingError(e) || n >= 9) throw e;
+                Atomics.wait(waitCell, 0, 0, Math.min(500, 10 * 2 ** n));
+            }
+        }
     } finally {
-        if (existsSync(temporary)) unlinkSync(temporary);
+        try { if (existsSync(temporary)) unlinkSync(temporary); }
+        catch (e) { console.warn('Temporäre Datei konnte nicht entfernt werden:', e.message); }
     }
 }
 
 const writeJson = (path, data) => atomicWrite(path, JSON.stringify(data, null, 2));
+
+// Keep one pending snapshot, always from current memory. No stale timer may
+// overwrite a final report. Intermediate updates never wait on a Windows lock.
+export function progressWriter(path, state, write = atomicWrite) {
+    let timer, last = -Infinity, blocked = 0, next = 0, closed = false, fault;
+    function send(urgent = false) {
+        if (!path || closed || fault) return;
+        const now = performance.now();
+        const wait = Math.max(next, urgent ? now : last + 1000) - now;
+        if (wait > 0) {
+            timer ??= setTimeout(() => { timer = undefined; send(true); }, Math.ceil(wait));
+            return;
+        }
+        clearTimeout(timer);
+        timer = undefined;
+        try {
+            write(path, JSON.stringify(state), false);
+            last = now;
+            blocked = 0;
+        } catch (e) {
+            if (!sharingError(e)) { fault = e; return; }
+            if (!blocked) console.warn('Status vorübergehend gesperrt. Analyse läuft weiter.', e.code);
+            next = now + Math.min(2000, 50 * 2 ** Math.min(blocked++, 6));
+            timer = setTimeout(() => { timer = undefined; send(true); }, Math.max(1, next - now));
+        }
+    }
+    return {
+        send,
+        check() { if (fault) throw fault; },
+        finish() {
+            closed = true;
+            clearTimeout(timer);
+            if (path) write(path, JSON.stringify(state), true);
+            if (fault) throw fault;
+        },
+    };
+}
+
+export async function recoverFilm(work, check, onRetry) {
+    for (let attempt = 0; ; attempt++) {
+        check();
+        try { return await work(); }
+        catch (e) {
+            const temporary = sharingError(e) || ['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ECONNREFUSED',
+                'UND_ERR_SOCKET'].includes(e?.cause?.code ?? e?.code) ||
+                [429,502,503,504].includes(e?.httpStatus) || e?.name === 'TimeoutError';
+            if (!temporary || attempt >= 2) throw e;
+            check();
+            onRetry(attempt + 1, e);
+            for (let i = 0; i < (attempt ? 12 : 4); i++) { await delay(250); check(); }
+        }
+    }
+}
 const ps = (name, args) => command(pwsh, ['-NoProfile', '-File', join(root, name), ...args]);
 const forcedPath = path => join(dirname(path), `${parse(path).name}.de.forced.srt`);
 const videoExtensions = new Set(['.mkv', '.mp4', '.m4v', '.avi', '.mov', '.wmv', '.webm', '.ts', '.m2ts', '.mpg', '.mpeg']);
@@ -201,7 +287,7 @@ function inspect(path, index, autoSelect) {
     const file = lstatSync(path);
     if (!file.isFile() || !videoExtensions.has(extname(path).toLowerCase())) throw new Error('Filmdatei erwartet.');
     const info = JSON.parse(command(ffprobe, ['-v', 'error', '-show_entries',
-        'format=duration:stream=index,codec_type:stream_tags=language,title:stream_disposition=default,comment,visual_impaired',
+        'format=duration,start_time:stream=index,codec_type,start_time,duration:stream_tags=language,title:stream_disposition=default,comment,visual_impaired',
         '-of', 'json', '-i', path]));
     const audio = info.streams.filter(stream => stream.codec_type === 'audio');
     const main = audio.filter(s => !s.disposition?.comment && !s.disposition?.visual_impaired &&
@@ -215,7 +301,16 @@ function inspect(path, index, autoSelect) {
     }
     const durationMs = Math.floor(Number(info.format.duration) * 1000);
     if (!Number.isSafeInteger(durationMs) || durationMs < 1000 || durationMs > 172800000) throw new Error('Ungültige Filmdauer.');
-    return { path, size: file.size, mtimeMs: file.mtimeMs, dev: file.dev, ino: file.ino, audioStreamIndex: chosen[0].index, durationMs };
+    const source = { path, size: file.size, mtimeMs: file.mtimeMs, dev: file.dev, ino: file.ino, audioStreamIndex: chosen[0].index, durationMs };
+    // Scheduling only. Preserve the source identity and all valid clip checkpoints.
+    return Object.defineProperty(source, 'audioEndMs', {value: audioEndMs(info.format, chosen[0], durationMs)});
+}
+
+export function audioEndMs(format, stream, durationMs) {
+    const duration = Number(stream.duration);
+    const offset = Number(stream.start_time) - Number(format.start_time);
+    const end = Math.ceil(1000 * (offset + duration));
+    return duration > 0 && Number.isSafeInteger(end) && end > 0 ? Math.min(durationMs, end) : durationMs;
 }
 
 function assertSource(source) {
@@ -431,6 +526,26 @@ export function speechEnd(segment) {
     return tail ? last + 350 : to;
 }
 
+// A zero-length token is not a subtitle. Keep actual words for listening
+// at their source position, without guessing a publishable interval.
+export function whisperTiming(segment, clip, durationMs, probe = false) {
+    const from = segment.offsets?.from, to = segment.offsets?.to;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 ||
+        to < from || typeof segment.text !== 'string') {
+        throw new Error(`Ungültige Whisper-Zeitmarke bei ${stamp(clip.core)}.`);
+    }
+    if (!segment.text.trim()) return null;
+    const limit = Math.min(durationMs, clip.core + (probe ? 4000 : clipMs + overlapMs));
+    if (clip.start + from >= limit) return null;
+    const evidence = acousticEvidence(clip.frames,from,to);
+    const start = clip.start + (evidence.speechFrom ?? from);
+    const end = Math.min(limit, clip.start + (evidence.speechTo ?? speechEnd(segment)));
+    if (end > start) return {start,end,evidence};
+    if (probe || !/[\p{L}\p{N}]/u.test(segment.text)) return null;
+    const point = clip.start + from;
+    return {start:point,end:Math.min(limit,point+1000),evidence:{timingUnclear:true}};
+}
+
 export function detectedProbability(stderr, index, language) {
     const section = stderr.split(/^main: processing /m)[index + 1];
     const match = section?.match(/auto-detected language: ([a-z]{2,3}) \(p = ([01]\.\d+)\)/);
@@ -482,17 +597,10 @@ async function transcribeGroup(source, folder, coreStarts, checkStop, reportClip
             const languageProbability = detectedProbability(stderr, clips.indexOf(clip), data.result.language);
             const cues = [];
             for (const segment of data.transcription) {
-                const from = segment.offsets?.from;
-                const to = segment.offsets?.to;
-                if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 ||
-                    to < from || typeof segment.text !== 'string') {
-                    throw new Error(`Ungültige Whisper-Zeitmarke bei ${stamp(clip.core)}.`);
-                }
-                const evidence = acousticEvidence(clip.frames,from,to);
-                const start = clip.start + (evidence.speechFrom ?? from);
-                const end = Math.min(source.durationMs, probe ? clip.start+4000 : Infinity, clip.start + (evidence.speechTo ?? speechEnd(segment)));
-                if (!segment.text.trim()) continue;
-                if (end <= start) throw new Error(`Leere Whisper-Zeitspanne bei ${stamp(clip.core)}.`);
+                const timing = whisperTiming(segment, clip, source.durationMs, probe);
+                if (!timing) continue;
+                const {start,end,evidence} = timing;
+                const {from,to} = segment.offsets;
                 const midpoint = (start + end) / 2;
                 const edge = midpoint < clip.core || midpoint >= clip.core + clipMs;
                 const tokens = Array.isArray(segment.tokens) ? segment.tokens.filter(t =>
@@ -579,25 +687,51 @@ async function transcribeGroup(source, folder, coreStarts, checkStop, reportClip
     }
 }
 
+export async function listLocalModels(port, request = fetch) {
+    validatePort(port);
+    const url = port ? 'http://127.0.0.1:' + port + '/v1/models' : ollama + '/api/tags';
+    try {
+        const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        if (!port) return data?.models ?? [];
+        return Array.isArray(data?.data) ? data.data.map(item => ({ ...item, name: item?.id })) : [];
+    } catch (cause) {
+        throw new Error((port ? 'llama.cpp' : 'Ollama') + ' antwortet nicht lokal. Dienst prüfen.', { cause });
+    }
+}
+
+export function validateModelName(name) {
+    if (!name?.trim() || /cloud/i.test(name)) throw new Error('Lokales Übersetzungsmodell auswählen.');
+}
+
+export function requireLocalModel(models, name, port) {
+    validateModelName(name);
+    const item = Array.isArray(models) && models.find(entry => entry?.name === name);
+    if (!item) throw new Error((port ? 'llama.cpp' : 'Ollama') + '-Modell fehlt. Lokale Modellliste prüfen.');
+    if (item.remote_model || item.remote_host || item.details?.remote_host || item.details?.remote_model) {
+        throw new Error('Remote-Modell abgelehnt. Bitte ein lokales Modell verwenden.');
+    }
+}
+
 async function localApi(path, body, signal) {
-    const url = llamaPort ? 'http://127.0.0.1:' + llamaPort + (body ? '/v1/chat/completions' : '/v1/models') : ollama + path;
-    if (llamaPort && body) body = {
+    const url = llamaPort ? 'http://127.0.0.1:' + llamaPort + '/v1/chat/completions' : ollama + path;
+    if (llamaPort) body = {
         model, messages: body.messages, stream: false, temperature: 0, max_tokens: 3072,
         chat_template_kwargs: { enable_thinking: false },
         response_format: { type: 'json_schema', json_schema: { name: 'subtitles', strict: true, schema: body.format } },
     };
     const response = await fetch(url, {
         redirect: 'error',
-        method: body ? 'POST' : 'GET',
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: body && JSON.stringify(body),
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(body ? 300000 : 3000),
+        body: JSON.stringify(body),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000),
     });
-    if (!response.ok) throw new Error(`${llamaPort ? 'llama.cpp' : 'Ollama'} antwortet mit HTTP ${response.status}.`);
+    if (!response.ok) throw Object.assign(new Error(`${llamaPort ? 'llama.cpp' : 'Ollama'} antwortet mit HTTP ${response.status}.`), { httpStatus: response.status });
     const data = await response.json();
     if (!llamaPort) return data;
-    return body ? { message: data.choices?.[0]?.message } :
-        { models: data.data?.map(item => ({ name: item.id })) };
+    return { message: data.choices?.[0]?.message };
 }
 
 class TranslationFormatError extends Error {}
@@ -613,20 +747,22 @@ async function requestTranslations(cues, signal) {
         'Ein erkannter Sprachcode ist ein Hinweis. Entscheide nach dem Wortlaut.',
         'Schreibe idiomatische deutsche Filmuntertitel. Übersetze auch Gruß- und Dankesformeln. Verwende geläufige deutsche Amtsbezeichnungen und Dienstgrade.',
         'Keine Erklärungen, keine Sprecherstriche. Eigennamen beibehalten. Bei bloßen Namen oder nicht verständlicher Sprache wähle unclear.',
+        'Keine Details ergänzen. Ein Auto bleibt ein Auto, kein bestimmter Fahrzeugtyp. Reine Geräuschangaben sind unclear.',
         'Auch ein einzelnes fremdsprachiges Wort kann wichtig sein. Nutze benachbarte Zeilen als Kontext, ohne Texte zwischen IDs zu verschieben.',
         'Beispiele für verschiedene Zeilen in derselben Szene:',
-        '„Kann ich Ihnen helfen?“ ergibt {"id":1,"status":"german","de":""}.',
-        '„Ja, natürlich.“ ergibt {"id":2,"status":"german","de":""}.',
-        '„Merci pour votre aide.“ ergibt {"id":3,"status":"foreign","de":"Danke für Ihre Hilfe."}.',
-        '„Komm, hurry up!“ ergibt {"id":4,"status":"foreign","de":"Beeil dich!"}.',
-        '„[Musik]“ ergibt {"id":5,"status":"unclear","de":""}.',
+        'Nutze und für unbekannte Sprache und zxx für Geräusche. Keine ausgeschriebenen Sprachnamen oder leeren Sprachcodes.',
+        '„Kann ich Ihnen helfen?“ ergibt {"id":1,"sourceLanguage":"de","status":"german","de":""}.',
+        '„Ja, natürlich.“ ergibt {"id":2,"sourceLanguage":"de","status":"german","de":""}.',
+        '„Merci pour votre aide.“ ergibt {"id":3,"sourceLanguage":"fr","status":"foreign","de":"Danke für Ihre Hilfe."}.',
+        '„Komm, hurry up!“ ergibt {"id":4,"sourceLanguage":"mixed","status":"foreign","de":"Beeil dich!"}.',
+        '„[Musik]“ ergibt {"id":5,"sourceLanguage":"zxx","status":"unclear","de":""}.',
     ].join(' ');
     const rowSchema = { type: 'object', required: ['id', 'sourceLanguage', 'status', 'de'], properties: {
         id: { type: 'integer' }, sourceLanguage: { type: 'string' }, status: { type: 'string', enum: ['foreign', 'german', 'unclear'] }, de: { type: 'string' },
     } };
     const result = await localApi('/api/chat', {
         model, stream: false, think: false, keep_alive: '30s', options: { temperature: 0 },
-        format: { type: 'object', required: ['rows'], properties: { rows: { type: 'array', items: rowSchema } } },
+        format: { type: 'object', required: ['rows'], properties: { rows: { type: 'array', minItems:cues.length, maxItems:cues.length, items: rowSchema } } },
         messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(
             cues.map(({ id, original, language }) => ({ id, original, language })),
         ) }],
@@ -717,7 +853,7 @@ async function requestAudit(cues, signal) {
     ].join(' ');
     const data = await localApi('/api/chat', {
         model, stream:false, think:false, keep_alive:'30s', options:{temperature:0},
-        format:{type:'object', required:['rows'], properties:{rows:{type:'array',items:item}}},
+        format:{type:'object', required:['rows'], properties:{rows:{type:'array',minItems:cues.length,maxItems:cues.length,items:item}}},
         messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(cues)}],
     }, signal);
     let rows;
@@ -739,6 +875,20 @@ export function applyAudit(cue, verdict) {
     }
 }
 
+async function recoverAudit(inputs, checkStop) {
+    checkStop();
+    try {
+        return await interruptibleRequest(signal => requestAudit(inputs, signal), checkStop);
+    } catch (error) {
+        if (!(error instanceof TranslationFormatError)) throw error;
+        checkStop();
+        if (inputs.length === 1) return [{id:inputs[0].id, verdict:'uncertain'}];
+        const mid = Math.floor(inputs.length / 2);
+        return [...await recoverAudit(inputs.slice(0,mid), checkStop),
+            ...await recoverAudit(inputs.slice(mid), checkStop)];
+    }
+}
+
 export async function auditTranslations(review, folder, checkStop) {
     const candidates = review.filter(c => c.status === 'foreign');
     for (let start = 0; start < candidates.length; start += 10) {
@@ -749,17 +899,22 @@ export async function auditTranslations(review, folder, checkStop) {
         const file = join(folder, 'audit-' + inputs[0].id + '.json');
         let results = loadCheckpoint(file, key);
         if (!results) {
-            results = await interruptibleRequest(signal => requestAudit(inputs, signal), checkStop);
-            saveCheckpoint(file, key, results);
+            results = await recoverAudit(inputs, checkStop);
+            if (!results.some(r => r.verdict === 'uncertain')) saveCheckpoint(file, key, results);
         }
         auditRows(inputs, results).forEach(({verdict}, i) => applyAudit(batch[i], verdict));
     }
 }
 
-async function recoverTranslations(cues, checkStop) {
+export async function recoverTranslations(cues, checkStop) {
     try { return await interruptibleTranslation(cues, checkStop); } catch (error) {
         if (!(error instanceof TranslationFormatError)) throw error;
-        if (cues.length === 1) throw error;
+        if (cues.length === 1) {
+            checkStop();
+            // Use the original ID, never a possibly mismatched answer from the model.
+            return [{id:cues[0].id, status:'unclear', de:'',
+                reason:error.message + ' Original anhören und bei Bedarf selbst übersetzen.'}];
+        }
         const middle = Math.ceil(cues.length / 2);
         return [
             ...await recoverTranslations(cues.slice(0, middle), checkStop),
@@ -768,12 +923,30 @@ async function recoverTranslations(cues, checkStop) {
     }
 }
 
+export function markRepetitions(cues) {
+    const key = c => c.original.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    for (let i=0; i<cues.length;) {
+        const text = key(cues[i]);
+        let j=i+1;
+        while (j<cues.length && cues[j].start-cues[j-1].end <= 2000 && key(cues[j]) === text) j++;
+        if (text && j-i >= 3 && cues[j-1].end-cues[i].start >= 6000) {
+            for (let n=i; n<j; n++) cues[n].suspectLoop = true;
+        }
+        i=j;
+    }
+}
+
+function soundLabel(text) {
+    return /^(?:взрывы?|взрыв|выстрелы?|explosions?|explosionen|gunshots?|groans?|schüsse|stöhnen|applause|applaus)$/iu.test(
+        text.replace(/^[\s\p{P}*]+|[\s\p{P}*]+$/gu,''));
+}
+
 async function translate(cues, folder, checkStop) {
     const cache = join(folder, `translation-${cues[0].id}.json`);
     const key = [workflow, backend, model, cues];
     const saved = loadCheckpoint(cache, key);
     if (saved) return saved;
-    const spoken = cues.filter(c => !c.musicOnly && !musicLabel(c.original));
+    const spoken = cues.filter(c => !c.timingUnclear && !c.musicOnly && !musicLabel(c.original) && !c.suspectLoop && !soundLabel(c.original));
     const translated = spoken.length ? await recoverTranslations(spoken, checkStop) : [];
     const rows = cues.map(c => translated.find(r => r.id === c.id) ?? {id:c.id,status:'music',de:''});
     saveCheckpoint(cache, key, rows);
@@ -785,7 +958,11 @@ async function translate(cues, folder, checkStop) {
 const nonLatinLetter = /[\p{L}--[\p{Script_Extensions=Latin}\p{Script=Common}]]/v;
 
 export function assembleReview(cue, row) {
+    if (cue.timingUnclear) return {...cue,status:'unclear',de:'',
+        reason:'Whisper meldet keine Dauer. Hörposition prüfen und Zeitgrenzen manuell festlegen.'};
     if (cue.musicOnly || musicLabel(cue.original)) return {...cue,status:'music',de:'',reason:'Musik oder Gesang erkannt. Bei Bedarf gegenhören.'};
+    if (soundLabel(cue.original) || cue.suspectLoop) return {...cue,status:'unclear',de:'',
+        reason:cue.suspectLoop ? 'Mögliche Whisper-Wiederholung. Gegenhören.' : 'Mögliche Geräuschangabe. Gegenhören.'};
     let { status, reason } = row;
     if (cue.conflict || cue.mixedAudio) {
         status = 'unclear';
@@ -808,7 +985,10 @@ export function assembleReview(cue, row) {
             reason = 'Wenig Text über eine lange Tonpassage. Sprache und Zeitmarken prüfen.';
         }
     }
-    if (status === 'foreign' && Number.isFinite(cue.wordConfidence) && cue.wordConfidence < 0.5) {
+    // Short, uncertain readings often translate a German reply into another
+    // language or pick up the first words of a song at a scene boundary.
+    const minimumConfidence = cue.end - cue.start <= 4000 ? 0.70 : 0.50;
+    if (status === 'foreign' && Number.isFinite(cue.wordConfidence) && cue.wordConfidence < minimumConfidence) {
         status = 'unclear';
         reason = 'Unsichere Spracherkennung. Ton vor dem Einfügen prüfen.';
     }
@@ -865,7 +1045,79 @@ export function subtitleLines(text) {
     return best < 0 ? text : text.slice(0, best) + '\r\n' + text.slice(best + 1);
 }
 
-export function makeDraft(review) {
+export function hasAudibleSamples(pcm) {
+    // Signed 16-bit mono at 16 kHz. Require 10 ms worth of samples above
+    // about -60 dBFS. A single click or codec dither is not dialogue.
+    let audible = 0;
+    for (let i=0;i+1<pcm.length;i+=2) {
+        if (Math.abs(pcm.readInt16LE(i)) >= 33 && ++audible >= 160) return true;
+    }
+    return false;
+}
+
+function audibleCue(source,cue) {
+    const result = spawnSync(ffmpeg, ['-v','error','-nostdin','-ss',String(cue.start/1000),
+        '-i',source.path,'-map','0:'+source.audioStreamIndex,'-t',String((cue.end-cue.start)/1000),
+        '-ac','1','-ar','16000','-f','s16le','pipe:1'],
+        {windowsHide:true,timeout:30000,maxBuffer:2*1024*1024});
+    if (result.error || result.status !== 0) throw new Error(result.error?.message ||
+        result.stderr?.toString().trim() || 'Tonprüfung fehlgeschlagen.');
+    return hasAudibleSamples(result.stdout);
+}
+
+export function confirmSpeech(cue, readings) {
+    const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const text = normalize(cue.original);
+    const expected = (cue.sourceLanguage || cue.language).split('-')[0];
+    // One word can match by chance, especially in effects or a countdown.
+    // Require independent acoustic support in the short window as well.
+    const isolated = !text.includes(' ');
+    if (isolated && cue.end-cue.start > 4000) return false;
+    const supported = r => !isolated || (r.languageProbability >= 0.60 &&
+        r.wordConfidence >= (cue.languageProbability >= 0.90 ? 0.50 : 0.70));
+    // Both windows can carry the surrounding German language tag. Accept
+    // only a verbatim, multi-word switch with substantial translated content.
+    if (expected === 'mixed' && cue.audit === 'ok' && cue.wordConfidence >= 0.90 && cue.de) {
+        const words = new Set(text.split(' '));
+        const output = new Set(normalize(cue.de).split(' '));
+        const changed = [...words].filter(w=>!output.has(w)).length;
+        if (changed >= 3 && changed >= words.size*0.6 && readings.some(r =>
+            r.language === 'de' && r.start < cue.end && r.end > cue.start && !r.musicOnly &&
+            !r.mixedAudio && r.wordConfidence >= 0.60 &&
+            (' '+normalize(r.original)+' ').includes(' '+text+' '))) return true;
+    }
+    const matching = readings.filter(r => r.end > cue.start && r.start < cue.end &&
+        supported(r) &&
+        r.language !== 'de' && (r.language === expected || expected === 'mixed') &&
+        !r.musicOnly && !r.mixedAudio && !musicLabel(r.original) && !soundLabel(r.original));
+    const heard = normalize(matching.map(r => r.original).join(' '));
+    if (!text || !heard) return false;
+    if ((' '+heard+' ').includes(' '+text+' ')) return true;
+    // Longer phrases can span several overlapping probes. Require both ends
+    // and at least 80% of distinct words before keeping the translation.
+    const words = [...new Set(text.split(' '))], found = new Set(heard.split(' '));
+    return cue.end-cue.start > 4000 && words.length >= 5 && found.has(words[0]) &&
+        found.has(words.at(-1)) && words.filter(w=>found.has(w)).length >= words.length*0.8;
+}
+
+export function makeDraft(review, durationMs) {
+    // A brief gap between music detections can be a sung line, rap or a
+    // real interjection. Keep the text for listening instead of guessing.
+    let lastMusicEnd = -Infinity;
+    const nextMusic = new Array(review.length);
+    let musicStart = Infinity;
+    for (let i=review.length-1; i>=0; i--) {
+        nextMusic[i] = musicStart;
+        if (review[i].musicOnly) musicStart = review[i].start;
+    }
+    for (const [i,row] of review.entries()) {
+        if (row.musicOnly) lastMusicEnd = Math.max(lastMusicEnd,row.end);
+        if (row.status === 'foreign' && row.start-lastMusicEnd <= 3000 &&
+            nextMusic[i]-row.end <= 3000 && row.end-row.start <= 6000) {
+            row.status = 'unclear';
+            row.reason = 'Kurze Stelle zwischen Musikpassagen. Gesang oder Dialog gegenhören.';
+        }
+    }
     // Disagreeing overlapping windows can turn German audio into plausible
     // foreign text. Keep both readings visible, but never publish a guess.
     for (let i=1; i<review.length; i++) {
@@ -887,7 +1139,12 @@ export function makeDraft(review) {
             if (!german || german.status === 'music' || musicLabel(german.original) || /^[[(](?:applaus|applause|stille|silence|noise|lärm)[\])]$/iu.test(german.original.trim()) || german.status === 'foreign' || !/\p{L}/u.test(german.original)) continue;
             const other = german === prev ? row : prev;
             const overlap = Math.min(row.end, prev.end) - row.start;
-            if (other.status === 'foreign' && overlap >= 0.6 * (other.end - other.start)) {
+            const normalize = s => (s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+            // A neighbouring window can contain only the tail of the same
+            // German sentence that Whisper rendered in English elsewhere.
+            const sameGerman = overlap >= 500 && normalize(other.de).length >= 8 &&
+                normalize(other.de) === normalize(german.original);
+            if (other.status === 'foreign' && (sameGerman || overlap >= 0.6 * (other.end - other.start))) {
                 other.status = 'unclear';
                 other.reason = 'Abweichender deutscher Dialog im Nachbarabschnitt. Gegenhören.';
             }
@@ -926,13 +1183,18 @@ export function makeDraft(review) {
         i=j+1;
     }
     const draft = [];
-    for (const cue of review.filter(row => row.status === 'foreign')) {
+    const subtitles = review.filter(row => row.status === 'foreign');
+    for (const [i,cue] of subtitles.entries()) {
         const rendered = subtitleLines(cue.de);
+        // Keep speech evidence intact. Extend only the rendered subtitle
+        // into available space, never past the next subtitle or the film.
+        const limit = Math.min(durationMs ?? cue.end, subtitles[i+1]?.start ?? Infinity);
+        const displayEnd = Math.max(cue.end, Math.min(limit,cue.start+1000));
         if (rendered.split('\r\n').some(line => line.length > 42) ||
-            cue.de.length > 20 * (cue.end - cue.start) / 1000) {
+            cue.de.length > 20 * (displayEnd - cue.start) / 1000) {
             cue.reason ||= 'Lange Zeile oder kurze Lesezeit. Bei Bedarf kürzen.';
         }
-        draft.push(`${draft.length + 1}\r\n${stamp(cue.start)} --> ${stamp(cue.end)}\r\n${rendered}`);
+        draft.push(`${draft.length + 1}\r\n${stamp(cue.start)} --> ${stamp(displayEnd)}\r\n${rendered}`);
     }
     return draft;
 }
@@ -967,7 +1229,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     const saved = read(statePath);
     if (JSON.stringify(saved.source) !== JSON.stringify(source) || saved.model !== model || saved.backend !== backend) throw new Error('Filmstatus passt nicht zur Quelle.');
     console.log(`${parse(source.path).name} → ${folder}`);
-    const starts = Array.from({ length: Math.ceil(source.durationMs / clipMs) }, (_, index) => index * clipMs);
+    const starts = Array.from({ length: Math.ceil(source.audioEndMs / clipMs) }, (_, index) => index * clipMs);
     const cacheAt = start => loadCheckpoint(clipCache(folder, start), clipCache(folder, start));
     const missing = starts.filter(start => !cacheAt(start));
     let completed = starts.length - missing.length;
@@ -994,13 +1256,13 @@ async function analyze(entry, queuePath, update, checkStop) {
     // four-second probes covering the whole core before forcing a language.
     const uncertain = [];
     for (const [index, rows] of batches.entries()) {
-        const start = starts[index], span = Math.min(clipMs,source.durationMs-start);
+        const start = starts[index], span = Math.min(clipMs,source.audioEndMs-start);
         const first = rows.find(c => !c.edge && !c.musicOnly && !c.mixedAudio);
         if (span < 12000 || first?.languageProbability == null || first.languageProbability >= 0.75) continue;
-        if (rows.some(c => c.musicOnly || c.mixedAudio) || rows.map(c=>c.original).join('').length < 40) continue;
+        if (rows.some(c => c.timingUnclear || c.musicOnly || c.mixedAudio) || rows.map(c=>c.original).join('').length < 40) continue;
         uncertain.push({index,start,original:first.language, offsets:languageProbes(start,span)});
     }
-    if (uncertain.length) update('Spracherkennung gegenprüfen', 79);
+    if (uncertain.length) update('Spracherkennung gegenprüfen', 80);
     const pendingChecks = uncertain.flatMap(c=>c.offsets).filter(t=>!cached(t));
     for (let i=0; i<pendingChecks.length; i+=clipsPerLoad) {
         await transcribeGroup(source, folder, pendingChecks.slice(i,i+clipsPerLoad), checkStop, () => {}, true);
@@ -1025,7 +1287,7 @@ async function analyze(entry, queuePath, update, checkStop) {
             const corrected = retry(start);
             // Preserve automatic transcript in clip-*.json. Never silently
             // discard speech because a forced decoding yielded no usable text.
-            if (!corrected?.some(c=>!c.musicOnly && !c.edge) || lang === 'de' || original === 'de') {
+            if (!corrected?.some(c=>!c.musicOnly && !c.edge && !c.timingUnclear) || lang === 'de' || original === 'de') {
                 for (const row of batches[index]) row.conflict = true;
                 continue;
             }
@@ -1038,7 +1300,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     // Keep alternative readings in review only. Never replace the original.
     const checks = cues.filter(c => c.recheck && !c.edge);
     const probes = c => [c.start, Math.floor((c.start+c.end-4000)/2), c.end-4000];
-    const needed = [...new Set(checks.flatMap(probes))].filter(start => !cached(start));
+    const needed = [...new Set(checks.flatMap(probes))].filter(start => start < source.audioEndMs && !cached(start));
     for (let n=0; n<needed.length; n+=clipsPerLoad) {
         checkStop();
         await transcribeGroup(source, folder, needed.slice(n,n+clipsPerLoad), checkStop, () => {}, true);
@@ -1057,6 +1319,7 @@ async function analyze(entry, queuePath, update, checkStop) {
     if (checks.length) cues = cues.sort((a,b)=>a.start-b.start).map((c,i)=>({...c,id:i+1}));
     atomicWrite(join(folder, 'Transkript.txt'), cues.map(cue =>
         `${stamp(cue.start)} – ${stamp(cue.end)} [${cue.language}] ${cue.original}`).join('\r\n') + '\r\n');
+    markRepetitions(cues);
     update('Deutsch vorbereiten', 80, { transcribed: true, lines: cues.length });
     const review = [];
     for (let start = 0; start < cues.length; start += 20) {
@@ -1071,7 +1334,39 @@ async function analyze(entry, queuePath, update, checkStop) {
         update('Bedeutung prüfen', 99);
         await auditTranslations(review, folder, checkStop);
     }
-    const draft = makeDraft(review);
+    // Compare candidate dialogue with a fresh short decode. The translation
+    // model cannot detect plausible text hallucinated from effects or a dub.
+    for (const c of review) {
+        if (c.status !== 'foreign') continue;
+        checkStop();
+        if (!audibleCue(source,c)) {
+            c.status='unclear';
+            c.reason='Kein ausreichendes Tonsignal im erkannten Zeitraum. Gegenhören.';
+        }
+    }
+    const candidates = review.filter(c=>c.status === 'foreign');
+    if (source.durationMs > clipMs && candidates.length) {
+        const offsets = c => {
+            const count = Math.max(1,Math.ceil((c.end-c.start)/4000));
+            const last = Math.max(0,source.audioEndMs-4000);
+            return Array.from({length:count},(_,i)=>Math.min(last,Math.max(0,Math.floor(
+                c.start+(i+0.5)*(c.end-c.start)/count-2000))));
+        };
+        const missing = [...new Set(candidates.flatMap(offsets))].filter(t=>!cached(t));
+        update('Spracherkennung gegenprüfen',99);
+        for (let i=0;i<missing.length;i+=clipsPerLoad) {
+            checkStop();
+            await transcribeGroup(source, folder, missing.slice(i,i+clipsPerLoad), checkStop, ()=>{},true);
+        }
+        for (const c of candidates) {
+            c.speechConfirmed = confirmSpeech(c,offsets(c).flatMap(t=>cached(t) ?? []));
+            if (!c.speechConfirmed) {
+                c.status='unclear';
+                c.reason='Kurze Gegenprobe bestätigt Sprache oder Wortlaut nicht. Gegenhören.';
+            }
+        }
+    }
+    const draft = makeDraft(review,source.durationMs);
     checkStop();
     update('Ergebnis speichern', 99);
     assertSource(source);
@@ -1085,6 +1380,7 @@ async function analyze(entry, queuePath, update, checkStop) {
         review.map(cue => [stamp(cue.start), cue.status, cue.language, cue.original, cue.de, cue.run, cue.reason || ''].map(cell).join('\t')).join('\r\n'));
     writeJson(reviewPath, review);
     markComplete(folder, draft.length > 0);
+    if (!isComplete(folder)) throw new Error('Gespeichertes Ergebnis unvollständig. Bitte erneut prüfen.');
     console.log(`${draft.length} Vorschläge. Einzelne Stellen und endgültige Fassung im Monitor prüfen.`);
     const summary = summarize(review);
     update(summary.drafts || summary.unclear || summary.music ? 'Zur Prüfung' : 'Keine Vorschläge', 100, { folder, ...summary });
@@ -1118,14 +1414,21 @@ async function runQueue(path, statusPath, drive) {
     const state = { running: true, stopped: false, error: '', items: entries.map(entry => ({
         path: entry?.path, phase: 'Wartet', percent: 0, folder: '', error: '', transcribed: false, lines: 0, drafts: 0, unclear: 0,
     })) };
-    const report = () => { if (statusPath) writeJson(statusPath, state); };
+    const progress = progressWriter(statusPath, state);
+    let logWarning = false;
     const activity = (message) => {
-        if (statusPath) appendFileSync(`${statusPath}.activity.log`,
+        try { if (statusPath) appendFileSync(`${statusPath}.activity.log`,
             `${new Date().toLocaleString('de-DE')}  ${message.replace(/\s+/g, ' ')}\r\n`, 'utf8');
+        } catch (e) {
+            if (!logWarning) console.warn('Verlauf nicht beschreibbar:', e.message);
+            logWarning = true;
+        }
     };
     const descriptions = {
         'Film prüfen': 'Datei und Tonspur prüfen.',
         'Whisper analysiert': 'Ton anhören und gesprochene Wörter mit Filmzeiten aufschreiben.',
+        'Spracherkennung gegenprüfen': 'Unsichere Sprachwechsel erneut anhören.',
+        'Bedeutung prüfen': 'Übersetzung mit dem Original vergleichen.',
         'Deutsch vorbereiten': 'Fremdsprachige Stellen ins Deutsche übertragen und unsichere Stellen markieren.',
         'Ergebnis speichern': 'Zeitmarken prüfen und Entwurf mit Prüfliste speichern.',
         'Vorhandene deutsche Spur': 'Deutsche Spur vorhanden. Film übersprungen.',
@@ -1146,24 +1449,37 @@ async function runQueue(path, statusPath, drive) {
         readLedger();
         if (drive) writeJson(path, entries);
         activity(`${entries.length} Filmdateien in der Warteschlange. Lokale Werkzeuge vorbereiten.`);
-        report();
+        progress.send(true);
+        progress.check();
         checkStop();
-        let tags;
-        try { tags = await localApi('/api/tags'); } catch (error) {
+        validateModelName(model);
+        // auto.mjs checks the shared weights once before its first batch.
+        // Direct queue and drive commands do not have that coordinator.
+        if (!process.env.JFS_AUTO_PARENT_PID) {
+            await verifyModel(whisperModel);
+            checkStop();
+        }
+        let models;
+        try { models = await listLocalModels(llamaPort); } catch (error) {
             if (llamaPort) throw new Error('Lokaler llama.cpp-Server nicht erreichbar. ' + error.message);
+            // Only a refused loopback connection indicates a missing listener.
+            // Never start a second server on HTTP, parsing or timeout errors.
+            if (error.cause?.cause?.code !== 'ECONNREFUSED') throw error;
+            checkStop();
             server = spawn('ollama.exe', ['serve'], {
                 windowsHide: true, stdio: 'ignore', env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434' },
             });
             let launchError;
             server.on('error', error => { launchError = error; });
-            for (let attempt = 0; attempt < 20 && !tags; attempt++) {
+            for (let attempt = 0; attempt < 20 && !models; attempt++) {
                 await delay(500);
                 checkStop();
                 if (launchError) throw launchError;
-                try { tags = await localApi('/api/tags'); } catch { /* Wait for local Ollama. */ }
+                try { models = await listLocalModels(llamaPort); } catch { /* Wait for local Ollama. */ }
             }
         }
-        if (!tags?.models?.some(item => item.name === model)) throw new Error(`Lokales ${llamaPort ? 'llama.cpp' : 'Ollama'}-Modell nicht verfügbar: ${model}`);
+        if (!models) throw new Error('Ollama antwortet nicht lokal. Dienst prüfen.');
+        requireLocalModel(models, model, llamaPort);
         let failed = 0;
         for (const [index, entry] of entries.entries()) {
             const item = state.items[index];
@@ -1177,7 +1493,7 @@ async function runQueue(path, statusPath, drive) {
                         : phase === 'Prüfung nötig' ? `Film konnte nicht abgeschlossen werden. ${item.error}` : descriptions[phase];
                     if (message) activity(`${title} · ${message}`);
                 }
-                report();
+                progress.send(changed);
             };
             try {
                 checkStop();
@@ -1188,8 +1504,11 @@ async function runQueue(path, statusPath, drive) {
                 };
                 checkFilm();
                 update('Film prüfen', 0);
-                await analyze(entry, path, update, checkFilm);
-                recordFilm(item);
+                await recoverFilm(() => analyze(entry, path, update, checkFilm), checkFilm, (attempt, e) => {
+                    item.retryCount = attempt;
+                    activity(`${parse(item.path).name} – Technischer Wiederholungsversuch ${attempt}/2: ${e.message}`);
+                    progress.send(true);
+                });
             } catch (error) {
                 if (error === stopped) {
                     if (item.phase !== 'Wartet') update('Unterbrochen', item.percent);
@@ -1198,6 +1517,7 @@ async function runQueue(path, statusPath, drive) {
                 if (error === skipped) {
                     update('Übersprungen', 100);
                     recordFilm(item);
+                    progress.check();
                     continue;
                 }
                 failed++;
@@ -1208,7 +1528,11 @@ async function runQueue(path, statusPath, drive) {
                     recordFilm(item);
                 }
                 console.error(`${entry?.path || 'Auftrag'}: ${error.message}`);
+                progress.check();
+                continue;
             }
+            recordFilm(item);
+            progress.check();
         }
         if (failed) throw new Error(`${failed} Auftrag/Aufträge offen. Die vorhandenen Teilergebnisse werden beim nächsten Lauf wiederverwendet.`);
         activity('Lauf abgeschlossen. Bereite Filme können im Monitor geprüft werden.');
@@ -1218,7 +1542,7 @@ async function runQueue(path, statusPath, drive) {
     } finally {
         server?.kill();
         state.running = false;
-        try { report(); } finally { release(); }
+        try { progress.finish(); } finally { release(); }
     }
 }
 
