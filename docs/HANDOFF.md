@@ -2,13 +2,19 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Zweite Runde auf Basis von `7de7047` · Mehrteilige Verneinung
+
+Die [drei zusätzlichen Regeln](TESTING.md#gegenprobe-zu-mehrteiliger-verneinung) bleiben im Testbereich. Beim dritten unabhängigen Satz markierte der breite Vergleich 21 statt 8 von 24 problematischen Paaren. Im vierten Satz entstand jedoch eine zusätzliche Fehlwarnung. Auch der Vergleich der Anzahl verneinter Satzteile scheitert an sinngemäßen Umschreibungen. Der engste Vorschlag brachte auf beiden Sätzen keinen weiteren Treffer. 252 Tests ohne Inferenz bestanden, mit denselben drei vorab ausgeschlossenen Tests wie in der ersten Runde. Keine weitere Änderung an Erkennung, Anzeigezeiten oder laufenden Aufträgen.
+
+**Nächster Versuch.** Zuerst aktive Tests und jüngste Anweisung prüfen. Die vier Textgruppen sind jetzt bekannt. Als nächste Gegenprobe kurze fremdsprachige Antworten innerhalb einer bereits vorhandenen deutschen oder als Musik eingeordneten Workerzeile untersuchen. Diese bleiben in einer reinen Lückenprüfung unsichtbar. Unabhängige synthetische Zeitmarken und Gegenfälle mit Stille, Gesang und reinen Störimpulsen vorab fixieren. Ermitteln, was sich mit den vorhandenen Erkennungsdaten überhaupt unterscheiden lässt. Prüfaufwand und mögliche zusätzliche Fehlalarme mitzählen. Keine Rückschlüsse auf private Szenen ohne unabhängige Hörreferenz.
+
 ## Dialogprüfung V1 auf Basis von `782f02f`
 
 - **Erkennung und Zeit.** Eine Kette verschobener Anfänge erzeugte die Folge 4.800, 1.200, 1.900 ms. Die [neue Prüfung](STUDIO.md#dialogprüfung-bei-neuen-importen) vergleicht mit den Originalzeiten und stellt die Kollision zurück. Eine erste Fassung verwechselte reine Musik mit einer zweiten Stimme. Das Gegenbeispiel und der deutsche Anschluss nach einer 200-ms-Antwort sind abgesichert. Kein neuer Schwellenwert.
 - **Übersetzung.** Beim ersten Satz wurden 26 statt 11 von 27 problematischen Paaren markiert, bei 20 korrekten Paaren 4 statt 2. Beim vorher unbekannten zweiten Satz waren es 11 statt 2 von 24 problematischen Paaren und 3 statt 2 von 24 korrekten. Fünf und vier unentscheidbare Paare zählen separat. Eine zusätzliche Warnung ist keine automatische Korrektur. Idiome und mehrteilige Verneinungen bleiben offen.
 - **Gegenprobe.** Alle 20 gespeicherten synthetischen SRT-Entwürfe blieben identisch, eine von 41 Zeilen erhielt einen zusätzlichen Hinweis. 31 zurückgestellt, fünf tatsächliche Zeitverschiebungen, null reine Fehlalarme, ein Übergriff, 38.330 ms ungedeckte Referenzzeit, elf offene Bedeutungen. Weiterhin Code 2. In neun Lücken der Erkennung lagen 2.430 ms technische Sprachreferenz. Die Aktivität markierte davon 1.500 ms und zusätzlich 480 ms im Negativbereich. Ohne Hörreferenz folgt daraus keine Aussage über verlorene Wörter. Vergleichskonfiguration `600eadb3b3ab0de04ff09502c9557a0df4fa48533aba83658ba76eb72dde138b`.
 - **Wiederanlauf.** 247 [Tests ohne Inferenz](TESTING.md#dialogprüfung-ohne-neue-inferenz) bestanden. Ein Vulkan- und zwei YAMNet-Tests wurden vorab ausgeschlossen. Alte Clients konnten zuerst eine neue pausierte Analyse ohne die Dialogprüfung abschließen. Nach Korrektur scheiterten beide unabhängig geprüften Altclient-Varianten sicher. Der aktuelle Code setzte den Auftrag zur Prüfung fort. Rückfall mit der Option `baseline` für neue Aufträge.
-- **Nächster Versuch.** Mehrteilige Verneinungen mit einer dritten unabhängigen Kontrastgruppe prüfen. Für die private Diagnose fehlen freigegebene unabhängige Hör- und Anzeigereferenzen. Die acht Vorschläge, 25 zurückgestellten Kandidaten und vollständig ungeprüften Zeitbereiche getrennt abgleichen. Nur anonymisierte Summen übernehmen. Keine neue Film- oder Modellprüfung in dieser Runde.
+- **Offene private Diagnose.** Es fehlen freigegebene unabhängige Hör- und Anzeigereferenzen. Die acht Vorschläge, 25 zurückgestellten Kandidaten und vollständig ungeprüften Zeitbereiche getrennt abgleichen. Nur anonymisierte Summen übernehmen. Keine neue Film- oder Modellprüfung in dieser Runde.
 
 ## MED-1.2c.3 · Technische Herkunft lokaler Übersetzungen
 

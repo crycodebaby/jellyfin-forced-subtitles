@@ -22,6 +22,21 @@ Der letzte Befehl verwendet ausschließlich die gespeicherten JSON-Dateien des [
 
 `listeningGaps` liefert dem lokalen Prüfer die Lücken zwischen allen ursprünglichen Workerzeilen einschließlich Randzeiten. Überlappungen zählen einmal. Die aktivitätsgestützten Teilintervalle bleiben von nicht gemessener Zeit getrennt. Musik und zurückgestellte Zeilen gelten als vorhandene Zeilen. Unter ihnen verborgene Sprache ist mit dieser Methode nicht erkennbar. `workerGapMs` misst den ursprünglichen Leerraum, `shiftedGapMs` den zusätzlichen Leerraum nach Zeitverschiebungen. Beide unterscheiden sich von `draftGapMs`, das ausschließlich notwendige Referenzzeit ohne direkte Einblendung zählt. Die Ausgabe des Berichts enthält nur Summen und Prüfsummen.
 
+### Gegenprobe zu mehrteiliger Verneinung
+
+`node --test tests/studio-polarity.test.mjs` vergleicht die bisherige Warnung mit drei zusätzlichen Regeln auf unabhängig formulierten Textpaaren. Jede Spalte enthält die Warnungen der bisherigen Variante. Die beiden neuen Sätze sind durch getrennte SHA-256-Werte eingefroren. Vor der Übernahme musste die neue Regel weitere Fehler erkennen, ohne zusätzliche Warnungen auf richtigen Kontrollpaaren auszulösen.
+
+| Stichprobe | Dialog V1 | Satzteilfolge | Anzahl verneinter Teile | Nur Kurzantwort |
+|---|---:|---:|---:|---:|
+| 24 fehlerhafte mehrteilige Aussagen | 8 | 21 | 15 | 8 |
+| 24 korrekte mehrteilige Aussagen | 5 | 5 | 5 | 5 |
+| 6 offene Aussagen | 1 | 1 | 1 | 1 |
+| 18 fehlerhafte Antworten mit Zusatz | 7 | 13 | 7 | 7 |
+| 18 korrekte Antworten mit Zusatz | 3 | 4 | 3 | 3 |
+| 2 offene Antworten | 0 | 0 | 0 | 0 |
+
+Die Satzteilfolge warnt auch bei korrekter Umstellung. Die Zählregel verwechselt eine positive Umschreibung wie „Er schweigt“ mit dem Verlust einer Verneinung. Der eng begrenzte Antwortvergleich erkennt einen einzelnen gezielten Kontrast, bringt auf den neuen Gruppen keinen Zusatznutzen. Keine der drei Regeln ist Teil des Studioablaufs. Die Versuche lassen sich unter `tests/studio-polarity-experiment.mjs` nachvollziehen. Es wurden weder Modellantworten noch Hörzeiten gemessen.
+
 ### Weitere Studio-Tests
 
 ```powershell

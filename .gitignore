@@ -37,6 +37,9 @@
 !/tests/studio-transfer.mjs
 !/tests/studio-dialog-reference.mjs
 !/tests/studio-dialog-transfer.mjs
+!/tests/studio-polarity-reference.mjs
+!/tests/studio-polarity-experiment.mjs
+!/tests/studio-reply-reference.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs
