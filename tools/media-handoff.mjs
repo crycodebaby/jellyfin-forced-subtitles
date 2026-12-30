@@ -69,7 +69,7 @@ const signingKeys = new WeakMap();
 export function approveHandoff(job, decision, key, evidence) {
     check(key?.type === 'private' && key.asymmetricKeyType === 'ed25519');
     const fields = { ...targetOf(job), expectedPreviousRevision: job.expectedPreviousRevision, decision };
-    if (decision === 'publish') {
+    if (decision === 'publish' || (decision === 'not_required' && evidence !== undefined)) {
         check(validHash(evidence));
         fields.approvedRevision = evidence;
     } else {
@@ -203,10 +203,54 @@ export function openOutbox(file) {
         });
     }
 
-    async function transfer(id, base, job, manual) {
-        check(/^http:\/\/127\.0\.0\.1:\d+$/.test(base) && !running.has(id) && job.reader && job.writer);
+    function boundDelivery(id, job, decision, evidence) {
         const row = db.prepare('SELECT * FROM delivery WHERE id=?').get(id);
         check(row && row.scope === hash(canonical(targetOf(job))) && hash(row.payload) === row.fingerprint);
+        const request = JSON.parse(row.payload);
+        check(request.operationId === id);
+        if (evidence !== undefined || decision !== undefined) {
+            check(validHash(evidence) && request.approvedRevision === evidence && request.decision === decision &&
+                request.expectedPreviousRevision === job.expectedPreviousRevision);
+        }
+        return row;
+    }
+
+    // Ein Statusabgleich darf auch nach einer Rücksicherung niemals eine neue Veröffentlichung auslösen.
+    async function recheck(id, base, job, decision, evidence, signal, changedHead = false) {
+        check(/^http:\/\/127\.0\.0\.1:\d+$/.test(base) && job.reader && !running.has(id) && !dispatching.has(id));
+        const row = boundDelivery(id,job,decision,evidence);
+        running.add(id);
+        try {
+            const timeout = AbortSignal.timeout(8000);
+            const response = await fetch(base + '/v1/subtitle-revisions/' + id, {
+                method:'GET', redirect:'error', signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
+                headers:{authorization:'Bearer ' + job.reader}
+            });
+            if (!response.ok) {
+                if (response.status === 404 && (await response.json()).error === 'operation_unknown') {
+                    if (changedHead && row.state === 'pending') {
+                        db.prepare("UPDATE delivery SET state='review' WHERE id=? AND state='pending'").run(id);
+                        return status(id);
+                    }
+                    throw Object.assign(new Error('Unbekannter Vorgang.'),{code:'operation_unknown'});
+                }
+                await response.body?.cancel();
+                if (response.status >= 500 || [408,429].includes(response.status))
+                    throw Object.assign(new Error('Empfänger nicht bereit.'),{code:'server_unavailable'});
+                throw new Error('Lesebestätigung fehlt.');
+            }
+            const proof = await response.json();
+            signal?.throwIfAborted();
+            const latest = db.prepare('SELECT max(version) v FROM delivery WHERE scope=?').get(row.scope).v;
+            check(proof.catalogVersion >= latest);
+            confirm(row,proof);
+            return status(id);
+        } finally { running.delete(id); }
+    }
+
+    async function transfer(id, base, job, manual) {
+        check(/^http:\/\/127\.0\.0\.1:\d+$/.test(base) && !running.has(id) && job.reader && job.writer);
+        const row = boundDelivery(id,job);
         if (!manual && row.state !== 'pending') return status(id);
         if (!manual && row.attempts >= 6) {
             db.prepare("UPDATE delivery SET state='review' WHERE id=?").run(id);
@@ -269,8 +313,31 @@ export function openOutbox(file) {
             return ids.map(status);
         } finally { for (const id of ids) dispatching.delete(id); }
     }
+    // Rückwechsel haben keinen eigenen redaktionellen Entwurf. Die signierte Outbox-Zeile
+    // ist ihr dauerhafter Auftrag. Keine fremden ausstehenden Veröffentlichungen mitnehmen.
+    function restores() {
+        return db.prepare(`SELECT id,state,json_extract(payload,'$.editionId') AS editionId,
+            json_extract(payload,'$.expectedPreviousRevision') AS previous,
+            json_extract(payload,'$.restoreRevision') AS restoreRevision
+            FROM delivery WHERE state IN ('pending','review') AND json_extract(payload,'$.decision')='restore'
+            ORDER BY due,rowid`).all();
+    }
+    async function resumeRestore(id,base,job,signal,singleAttempt = false) {
+        const row = boundDelivery(id,job);
+        const request = JSON.parse(row.payload);
+        check(request.decision === 'restore' && row.state === 'pending');
+        if (job.expectedPreviousRevision !== request.expectedPreviousRevision) {
+            // Ein anderer Kopf kann gerade die eigene erfolgreich verbuchte Änderung sein.
+            const original = {...job,expectedPreviousRevision:request.expectedPreviousRevision};
+            return recheck(id,base,original,'restore',request.approvedRevision,signal,true);
+        }
+        if (singleAttempt) return signal?.aborted ? status(id) : once(id,base,job,false);
+        const [result] = await dispatch([id],base,job,signal);
+        return result;
+    }
     return {
-        queueApproved, queueDecision, status,
+        queueApproved, queueDecision, status, recheck, restores, resumeRestore,
+        assertBinding(id, job, decision, evidence) { boundDelivery(id,job,decision,evidence); },
         deliver: (id, base, job) => once(id, base, job, false),
         retry: (id, base, job) => once(id, base, job, true),
         async release(folder, job, approval, base, signal) {

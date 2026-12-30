@@ -8,7 +8,7 @@ function Read-StudioTime([string] $Stamp) {
     ([int]$Matches[1]*3600 + [int]$Matches[2]*60 + [int]$Matches[3])*1000 + [int]$Matches[4]
 }
 
-function Show-WhisperStudio([scriptblock] $Verify) {
+function Show-WhisperStudio([scriptblock] $Verify, [scriptblock] $Pilot) {
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     if ($Verify) { [System.Windows.Media.RenderOptions]::ProcessRenderMode = 'SoftwareOnly' }
@@ -193,6 +193,10 @@ function Show-WhisperStudio([scriptblock] $Verify) {
         'Fields','Original','Translation','Start','End','Span','Speech','Decision','Include','Notice','Primary','Save','Cancel') {
         $views[$name] = $window.FindName($name)
     }
+    if ($Pilot) {
+        $window.Title = 'Smairys · Künstlicher Test mit lokaler Zustellung'
+        $views.Import.Visibility = 'Collapsed'
+    }
     $views.Reduce.IsChecked = ![System.Windows.SystemParameters]::ClientAreaAnimation
     $state = @{ jobs=@(); job=$null; row=$null; items=@(); index=0; filter=0; filling=$false; dirty=$false
         requests=@{}; sequence=0; applied=0; previousPhase=$null; available=$false; copyOnly=$false }
@@ -218,7 +222,7 @@ function Show-WhisperStudio([scriptblock] $Verify) {
         $free = !$state.requests.command
         $locked = !$free -or !$state.available
         $views.Refresh.IsEnabled = $free -and !$state.requests.poll
-        $views.Import.IsEnabled = $free -and $state.available
+        $views.Import.IsEnabled = !$Pilot -and $free -and $state.available
         $views.Jobs.IsEnabled = !$locked
         $views.Editor.IsEnabled = !$locked -or $state.copyOnly
         foreach ($field in $views.Start,$views.End,$views.Translation) { $field.IsReadOnly = $state.copyOnly }
@@ -446,6 +450,15 @@ function Show-WhisperStudio([scriptblock] $Verify) {
     function Send-StudioRequest([hashtable] $Payload) {
         $key = switch ($Payload.action) { 'list' {'poll'} 'analyze' {'analysis'} default {'command'} }
         if ($state.requests[$key] -or $state.requests.command) { return }
+        # Nur der separate MED-Teststarter übergibt einen Pilotaufruf. Immer im temporären CLI-Modus.
+        if ($Pilot) {
+            if ($Payload.action -notin 'list','edit','cancel','approve' -or
+                ($Payload.action -ne 'list' -and $Payload.id -cne $env:STUDIO_WINDOW_ID)) { return }
+            if ($Payload.action -eq 'approve' -and !(& $Pilot $Payload.version)) {
+                Set-Notice 'Testziel nicht bestätigt. Bitte aktualisieren.'
+                return
+            }
+        }
         $process = [Diagnostics.Process]::new()
         try {
             $utf8 = [Text.UTF8Encoding]::new($false,$true)
@@ -455,6 +468,7 @@ function Show-WhisperStudio([scriptblock] $Verify) {
                 StandardInputEncoding=$utf8; StandardOutputEncoding=$utf8
             }
             foreach ($arg in '--disable-warning=ExperimentalWarning','tools/studio-cli.mjs') { $process.StartInfo.ArgumentList.Add($arg) }
+            if ($Pilot) { $process.StartInfo.ArgumentList.Add('--test-local') }
             [void]$process.Start()
             $stdout = $process.StandardOutput.ReadToEndAsync()
             $stderr = $process.StandardError.ReadToEndAsync()
@@ -489,6 +503,7 @@ function Show-WhisperStudio([scriptblock] $Verify) {
                     continue
                 }
                 Set-StudioSnapshot $reply $request.action
+                if ($Pilot -and $request.action -eq 'approve') { $state.pilotChecks = 4 }
                 $state.applied = $request.seq
             } catch {
                 Show-StudioRequestError $request.action 'Status nicht bestätigt. Bitte aktualisieren und die letzte Entscheidung kontrollieren.'
@@ -533,6 +548,7 @@ function Show-WhisperStudio([scriptblock] $Verify) {
     $views.Reduce.Add_Checked({ $views.Body.BeginAnimation([System.Windows.UIElement]::OpacityProperty,$null) })
     $views.Refresh.Add_Click({ if (Test-Discard) { Send-StudioRequest @{action='list'} } })
     $views.Import.Add_Click({
+        if ($Pilot) { return }
         if (!('Microsoft.Win32.OpenFolderDialog' -as [type])) {
             Set-Notice 'Ordnerauswahl fehlt. Studio in PowerShell 7 mit WPF und OpenFolderDialog öffnen.'
             return
@@ -600,7 +616,9 @@ function Show-WhisperStudio([scriptblock] $Verify) {
         $state.tick++
         if (!$state.dirty -and !$state.requests.command -and !$state.requests.poll -and
             ($state.refreshSoon -or ($state.tick % 16 -eq 0 -and
-                ($state.requests.analysis -or $state.jobs.phase -contains 'analyzing' -or $state.jobs.phase -contains 'sending')))) {
+                ($state.requests.analysis -or $state.jobs.phase -contains 'analyzing' -or $state.jobs.phase -contains 'sending' -or
+                ($Pilot -and $state.jobs.phase -contains 'approved' -and $state.pilotChecks -gt 0))))) {
+                if ($Pilot -and $state.pilotChecks -gt 0) { $state.pilotChecks-- }
             $state.refreshSoon = $false
             Send-StudioRequest @{action='list'}
         }

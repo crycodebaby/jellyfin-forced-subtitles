@@ -14,6 +14,8 @@ Die [Studio-Tests](STUDIO.md) prüfen die akustischen und sprachlichen Regeln, d
 
 Der [separate Audioversuch mit Offline-Wiederholung](STUDIO-AUDIO.md) misst den ursprünglichen und neuen Entwurf auf denselben Erkennungsdaten. Ein reproduziertes negatives Qualitätsurteil hat Code 2. Die Testsuite führt keine eigenständige GPU-Messung oder reale Übersetzung durch.
 
+Für den gemeinsamen Nachweis im separaten Media-Server-Projekt die geprüfte Studio-Kopie als `SMAIRYS_KLARA` eintragen. `node --test tests/studio.test.ts tests/recovery.test.ts` umfasst den echten lokalen HTTP-Empfänger. Auf ausgeführte Studio-Tests und übersprungene Fälle achten. `npm run studio:pilot -- --verify` prüft zusätzlich den Teststarter ohne sichtbares Fenster. Keine echte Übersetzung oder menschliche Freigabe.
+
 ## Schneller Einstieg
 
 Für neue Vergleiche die [technische Szenenwertung v3](SCORING-V3.md) mit eingefrorener Referenz, Inventar und Laufdaten verwenden. Die Fensterprüfung weiter unten beschreibt den unveränderten v2-Rückweg. Die getrennte Vulkan-Diagnose braucht eine isolierte GPU-Zeit und simuliert bewusst die Übersetzung.

@@ -231,6 +231,38 @@ test('Späte Antwort A darf die bereits bestätigte neuere Fassung B nicht verdr
     assert.equal(q.status(b).state,'verified');
 });
 
+test('Studio-Entscheidung ohne Text bleibt an den Beleg gebunden, Abgleich sendet niemals erneut',async t => {
+    const q = fixture(t).open();
+    const evidence = hash('confirmed result');
+    const id = q.queueDecision(job,approveHandoff(job,'not_required',privateKey,evidence));
+    assert.notEqual(id,q.queueDecision(job,none));
+    assert.throws(() => q.assertBinding(id,job,'not_required',hash('wrong')));
+    let proof;
+    const calls = [];
+    t.mock.method(globalThis,'fetch',async (_,opts) => {
+        calls.push(opts.method);
+        if (opts.body) {
+            assert.equal(JSON.parse(opts.body).approvedRevision,evidence);
+            proof = answer(opts.body);
+        }
+        return proof ? Response.json(proof) : Response.json({error:'operation_unknown'},{status:404});
+    });
+    const viewer = {...job,writer:undefined};
+    await assert.rejects(q.recheck(id,base,viewer,'not_required',evidence));
+    assert.equal(q.status(id).attempts,0);
+    await q.deliver(id,base,job);
+    const active = proof;
+    proof = undefined;
+    await assert.rejects(q.recheck(id,base,viewer,'not_required',evidence));
+    assert.equal(q.status(id).receipt.revision,active.revision);
+    proof = {...active,catalogVersion:2,activeRevision:randomUUID(),state:'superseded'};
+    assert.equal((await q.recheck(id,base,viewer,'not_required',evidence)).state,'superseded');
+    proof = active;
+    await assert.rejects(q.recheck(id,base,viewer,'not_required',evidence));
+    assert.equal(q.status(id).state,'superseded');
+    assert.deepEqual(calls,['GET','POST','GET','GET','GET','GET']);
+});
+
 test('Harter Abbruch vor und nach Auftrag sowie vor und nach Quittung',async t => {
     for (const stage of ['enqueue','receipt']) for (const phase of ['before','after']) {
         const {file} = fixture(t);

@@ -260,7 +260,7 @@ export function openStudio(base, observe = readActivity) {
             audioIndex:job.stream, durationMs:job.durationMs, manifest:job.manifest,
             operation:job.operation ?? null, receipt:job.receipt ?? null, scope:job.scope ?? null };
     }
-    async function dispatch(cmd, { outbox, targetJob, approval, endpoint, signal }) {
+    async function dispatch(cmd, { outbox, targetJob, approval, endpoint, signal, singleAttempt = false }) {
         let job = expect(cmd, ['approved','sending']);
         const { target, expectedPreviousRevision } = targetJob;
         const scope = digest([Object.entries(target).sort(), expectedPreviousRevision]);
@@ -294,12 +294,14 @@ export function openStudio(base, observe = readActivity) {
         let status = outbox.status(job.operation);
         while (status.state === 'pending' && !signal?.aborted) {
             if (status.due > Date.now()) {
+                if (singleAttempt) break;
                 try { await sleep(Math.min(300000, status.due-Date.now()), undefined, {signal}); }
                 catch (e) { if (signal?.aborted) break; throw e; }
             }
             await current(job);
             if (signal?.aborted) break;
             status = await outbox.deliver(job.operation, endpoint, targetJob);
+            if (singleAttempt) break;
         }
         if (status.state === 'pending') return publicState(job);
         await current(job);

@@ -2,6 +2,10 @@
 
 Die lokale Entwicklungsfassung prüft bereits abgeschlossene Analysen. Sie enthält einen zweiten Entwurf, eine getrennte Redaktion und eine Schnittstelle zum freigegebenen MED-Versand. Der [bisherige Monitor](../WORKFLOW.md) bleibt für Bibliotheksauswahl, Erstanalyse und den bisherigen Arbeitsablauf verfügbar. Die Messung spricht derzeit gegen eine allgemeine Umstellung. Siehe [Audiokontrollen](STUDIO-AUDIO.md).
 
+## Den Versand mit dem Media Server ausprobieren
+
+Im **separaten Serverprojekt** öffnet `npm run studio:pilot` ein gekennzeichnetes Testfenster für eine einzelne künstliche Szene. Der Starter ruft `Show-WhisperStudio -Pilot` auf. Dieser Modus erlaubt ausschließlich den temporären CLI-Kanal, verbietet weitere Importe und übermittelt vor der Zustellung die bestätigte Auftragsversion an den Host. Er bindet das Ziel und verwaltet alle Rechte. Nach dem Schließen des Fensters zeigt das Terminal die tatsächlich abgerufene Spur und bietet einen optionalen Rückwechsel an. Beim Beenden werden die Testdaten verworfen. Die folgenden Schritte beschreiben den normalen, getrennten Studio-Start.
+
 ## Einen Auftrag prüfen
 
 1. In der isolierten Windows-Kopie `Whisper-Studio.cmd` starten. Benötigt werden PowerShell 7 mit WPF und OpenFolderDialog, Node 24, FFmpeg und die vorhandene lokale YAMNet-Installation. Das Studio installiert nichts und startet keinen Übersetzungsdienst.
@@ -36,6 +40,8 @@ Die Oberfläche unterstützt Tastaturfokus und eine kurze Überblendung bei Phas
 - `dispatch(cmd, {outbox, targetJob, approval, endpoint, signal})` erhält eine vom Host bestätigte Zielbindung. Die dauerhafte `targetJob.target.editionId` stammt aus dem signierten Auftrag und kann von einer lokalen Katalog-ID abweichen. Für `publish` und `not_required` ist derselbe konkrete Wert aus `binding(cmd).evidence` als viertes Argument von `approveHandoff` erforderlich. Die ausgelieferte Fassung muss zum Bearbeitungsstand, zur geprüften Quelle, zur Tonspur und zur erwarteten Vorgängerrevision passen.
 - Die Bindung wird vor dem Einreihen festgeschrieben. Ein abgebrochener Schritt zwischen den Datenbankcommits ermittelt dieselbe Operation mit identischer Freigabe erneut. Ist die Vorgangs-ID gespeichert, genügen auf dem Wiederanlauf neue Zugriffsrechte für denselben Auftrag. Keine Änderung der signierten Entscheidung. Ein abgebrochener Hostaufruf kann `sending` zurücklassen. Den aktuellen Stand mit `list` lesen und den Host mit aktueller Version erneut aufrufen. Der Host übernimmt Wiederanlauf und die erneute Abfrage des Empfängerzustands.
 - Nur die bestätigte Outbox darf eine erfolgreiche Leseprüfung melden. Eine bereits übertragene Anfrage lässt sich bei nachträglicher Quelländerung nicht sicher zurückholen. Die Zustandsmaschine prüft die Quelle vor dem Senden und vor dem Speichern des Ergebnisses erneut. Ein unklarer Zustand bleibt beim Host abzugleichen.
+
+Für den isolierten MED-1.2c.2-Host kann `dispatch` zusätzlich `singleAttempt: true` erhalten. Damit führt das Studio höchstens einen fälligen Zustellversuch aus und gibt den Arbeitsplatz während der Wartezeit frei. Der Host plant anhand von `outbox.status(operation).due` die Fortsetzung. Für einen Rückwechsel bietet die Outbox `restores()` und `resumeRestore(id, base, job, signal, true)`. Eine reine Aktualitätsprobe mit `recheck` sendet ausschließlich eine Leseanfrage. Bei fehlender Verbindung bleibt der aktuelle Stand unbekannt. Die normale Oberfläche startet keinen Testhost.
 
 ## Grenzen dieser Etappe
 
