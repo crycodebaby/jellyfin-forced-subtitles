@@ -58,6 +58,12 @@
 !/tests/studio-following-punctuation.mjs
 !/tests/studio-following-experiment.mjs
 !/tests/studio-following-report.mjs
+!/tests/studio-repeat-reference.mjs
+!/tests/studio-repeat-hard.mjs
+!/tests/studio-repeat-late.mjs
+!/tests/studio-repeat-inside.mjs
+!/tests/studio-repeat-experiment.mjs
+!/tests/studio-repeat-report.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

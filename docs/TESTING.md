@@ -57,6 +57,39 @@ V2 ergänzt nur einen Hinweis bei kurzen, parallel gebauten Aussagen oder Antwor
 
 Die 384 alten und neuen Textpaare durchlaufen zusätzlich beide Entwurfswege mit denselben simulierten Aktivitätswerten. Nur Hinweise und Version dürfen sich unterscheiden. Alle Übersetzungsvorschläge waren zuvor schon prüfpflichtig. Der WPF-Test mit echter Test-CLI beschränkt sich auf das Öffnen und Entscheiden in einer vorbereiteten temporären Datenbank. Die vorausgehende Analyse bekommt künstliche Messwerte. Keine Aussage zu echter ASR, Übersetzungsinferenz, privatem Filmmaterial oder zur Häufigkeit in der Bibliothek.
 
+### Gleichlautende Rufe an der Fenstergrenze
+
+```powershell
+node --test tests/studio-assignment.test.mjs tests/studio-repeat.test.mjs
+node --test "--test-name-pattern=^repeat probes" tests/studio-state.test.mjs
+node tests/studio-repeat-report.mjs
+```
+
+Der Bericht akzeptiert keine Eingabepfade. Er liefert Summen und Prüfsummen, keine Texte. Unter `totals` stehen die Hauptvergleiche, unter `results` die Einzelgruppen und Störungen. Code 2 meldet Befunde in den Hauptvergleichen. Dazu zählen auch vorgegebene falsche Übersetzungen. Der Code bewertet keine Überlegenheit einer Variante. Code 1 bedeutet einen technischen Fehler. Eine bestandene Regression gibt keine Fassung frei.
+
+**Versuch.** Vier getrennt erstellte und vor Auswertung per SHA-256 fixierte Gruppen enthalten 26 Basisszenen, 26 schwierige Gegenfälle, 24 Fälle mit versetzter Gegenlesung und 20 weitere mit kurzer Lesung innerhalb des ersten Zeitraums. Für die beiden Folgeversuche wurden jeweils neue Beispiele zurückgehalten. Jetzt sind alle bekannt. Weder Szenenklasse noch Sollzeiten oder Bedeutungsurteil gehen in die Erzeugung ein.
+
+Je zwei gleichlautende französische Textkandidaten liegen bei 18.500–20.400 und 19.700–21.100 ms. Die Schnittzeit erreicht genau die Hälfte der kürzeren Zeile. Der Worker behält die erste Zeile. Bei 10 ms früherem zweiten Beginn bleibt das so. Bei 10 ms späterem Beginn bleiben beide erhalten. Das verdoppelt im Test die offenen Entscheidungen von 96 auf 192. Die Zahl der zeitlich eindeutig zugeordneten Vorschläge steigt von 46 auf 50. Keiner erfüllt beide Zeitkriterien.
+
+**Messung.** `tools/studio-assignment.mjs` ordnet nach maximaler gemeinsamer Sprechzeit zu, jeden Vorschlag höchstens einmal. Die Referenzen dürfen sich überlagern. Gezählt wird die Zeit je Äußerung. Bei mehreren optimalen Lösungen bleibt die betroffene Zuordnung offen. Die fehlende Mindestzeit berücksichtigt auch die beste zeitliche Deckung in mehrdeutigen Fällen. Eindeutig gewonnene und verlorene Zeit stehen getrennt in `delta`. Eine unabhängige vollständige Aufzählung aller möglichen Teilzuordnungen in 1.854 kleinen Testfällen prüft dieses Verhalten.
+
+Schon eine Millisekunde Schnitt kann eine Zuordnung ergeben. Die Spalte **Zeit passt** verlangt zusätzlich mindestens 80 Prozent Deckung in beiden Richtungen und höchstens 250 ms Abweichung je Grenze. Das sind die Sprechzeitkriterien aus v3. Lesedauer, redaktionelles Anzeigeende, Bedeutung und die vollständige v3-Abnahme bleiben getrennt. Für die 100 nötigen Äußerungen mit zusammen 44.530 ms Referenzzeit ergeben sich folgende Werte. Sieben unklare Szenen sind von der Treffer- und Fehlerzählung ausgenommen, ihr Prüfaufwand bleibt enthalten.
+
+| Versuch | Eindeutig zugeordnet | Zeit passt | Davon Text korrekt | Zusätzliche Vorschläge | Fehlende ms | Überhang in ms | Offene Entscheidungen |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Aktueller Ablauf | 46 | 0 | 0 | 19 | 23.100 | 103.970 | 96 |
+| Beide Lesarten behalten | 50 | 0 | 0 | 20 | 21.460 | 109.330 | 192 |
+| Zwei getrennte Gegenlesungen als Zeitvorschläge | 51 | 8 | 5 | 30 | 21.240 | 90.080 | 114 |
+| Beide Gegenlesungen müssen jeweils nur eine Zeile treffen | 46 | 0 | 0 | 21 | 23.100 | 101.180 | 98 |
+| Einzelne spätere Gegenlesung ergänzen | 50 | 2 | 1 | 20 | 21.940 | 105.000 | 101 |
+| Auf eine kürzere innere Gegenlesung begrenzen | 43 | 10 | 8 | 23 | 25.470 | 58.772 | 96 |
+
+**Gegenbelege.** Im aktuellen Ablauf fehlen 52 Zuordnungen, zwei sind mehrdeutig. Von 19 zusätzlichen Vorschlägen liegen sechs in deutschen, fünf in musikalischen, fünf in Geräusch- und einer in einer als still gesetzten Szene. Zwei weitere liegen in Fällen mit nur einem nötigen Ruf. Gleiche Beobachtungen können ein Echo oder eine zweite Stimme bedeuten. Die Teilung bringt fünf weitere eindeutige Zuordnungen, aber elf zusätzliche Fehlvorschläge. Bei um 480 ms verspäteter Gegenlesung passt die Zeit bei keinem der acht zuvor passenden Fälle. In der späten Gruppe gewinnen zwei Zuordnungen zusammen nur 40 ms und dieselbe Beobachtung löst einen Fehlalarm in deutscher Rede aus. In der letzten Gruppe verringert das Kürzen den Überhang von 29.390 auf 2.100 ms, erhöht jedoch die fehlende Zeit von 4.220 auf 5.210 ms. Keine Änderung des Workers oder der Studio-Auswahl.
+
+**Text und Sichtbarkeit.** Von 96 vorgegebenen Übersetzungspaaren sind 47 korrekt, 17 falsch und 32 offen. Von 46 eindeutig zugeordneten Vorschlägen im aktuellen Ablauf sind 34 korrekt, elf falsch und einer offen. Vier der elf falschen erhalten einen Texthinweis. In zwei künstlich zusammengesetzten Stapeln prüft WPF ohne sichtbares Fenster die Filter. Bei 96 offenen Entscheidungen stehen 28 unter **Auffällige Stellen**, bei 192 sind es 119. Mit **Noch zu prüfen** sind alle erreichbar. Eine Verschmelzung vor dem Import kann die Oberfläche nicht rückgängig machen.
+
+**Grenzen und Wiederanlauf.** Echte Funktionen für Zusammenführung, Entwurf und Studio-Prüfung laufen mit simuliertem FR-Wortlaut, positiver Pegelprobe, Aktivität, Übersetzung und Audit. Auch die Negativfälle simulieren im Hauptvergleich falsche positive Signale. Die Gegenlesungen stammen aus derselben vorgegebenen Liste, jeweils auf das angeforderte Viersekundenfenster beschränkt. Leere und zeitversetzte Lesungen, zusammengefasste Wörter, fehlende Sprachaktivität, Musik, Nullpegel und zurückgestellte Audits werden getrennt gestört. Neue Zeitvorschläge bekommen eigene simulierte Prüfungen und keinen unabhängigen Sprachnachweis. Scheitert ein Teil, wird im Versuch der ursprüngliche Entwurf mit denselben Studio-Prüfungen verwendet. Der SQLite-Test trennt fehlende, vertauschte, beschädigte und leere Prüfdaten. Auch neu geschriebene lose Prüfdateien ändern eine gespeicherte Entscheidung nach dem Wiederöffnen nicht. Keine Aussage über reale Erkennungsraten oder menschliche Freigabe.
+
 ### Nachrückende Vorschläge
 
 ```powershell

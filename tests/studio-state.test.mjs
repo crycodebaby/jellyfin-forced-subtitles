@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { markComplete } from '../subtitle-queue.mjs';
+import { loadCheckpoint, markComplete, saveCheckpoint } from '../subtitle-queue.mjs';
 import { openStudio } from '../tools/studio-state.mjs';
 import { sha256, digest } from '../tools/scene-evidence.mjs';
 import { approveHandoff, openOutbox, createOutbox } from '../tools/media-handoff.mjs';
@@ -71,6 +71,51 @@ if (process.argv[2] === '--crash') {
     await studio.execute(command(await current(studio),'analyze'));
     throw new Error('Unterbrechung verpasst');
 }
+
+test('repeat probes cannot change a saved decision on restart or approve the neighbouring call',async t=>{
+    const rows = [
+        {...word,start:18500,end:20400,speechConfirmed:true},
+        {...word,id:2,start:19710,end:21100,status:'overlap',reason:'Zeitkonflikt',speechConfirmed:true},
+    ];
+    const observe = async()=>Array.from({length:88},(_,i)=>({
+        start:i*480,end:(i+1)*480,speech:.93,music:.02,
+    }));
+    const f = setup(t,{rows,model:'mock',observe});
+    const film = JSON.parse(readFileSync(join(f.folder,'film.json')));
+    film.source.durationMs = 42000;
+    f.save('film.json',film);
+    f.save('Entwurf.de.forced.srt','1\n00:00:18,500 --> 00:00:20,400\nJa');
+    markComplete(f.folder,true);
+    const probe = join(f.folder,'probe-17450.json'), next = join(f.folder,'probe-18405.json');
+    const sample = [{start:19800,end:20100,original:'Oui',language:'fr'}];
+    saveCheckpoint(probe,probe,sample);
+    const draft = await f.analyze();
+    assert.deepEqual(draft.rows.map(r=>r.include),[true,false]);
+    const decide = (job,i,include)=>f.run(command(job,'edit',{rowId:i,include,de:'Ja',
+        start:rows[i-1].start,end:rows[i-1].end}));
+    const first = await decide(draft,1,false);
+    assert.equal(first.done,1);
+    assert.equal(loadCheckpoint(next,next),null);
+    copyFileSync(probe,next);
+    assert.equal(loadCheckpoint(next,next),null);
+    f.save('probe-17450.json','{');
+    assert.equal(loadCheckpoint(probe,probe),null);
+    saveCheckpoint(next,next,[]);
+    assert.deepEqual(loadCheckpoint(next,next),[]);
+    f.reopen();
+    assert.deepEqual(await f.add(),first);
+    await assert.rejects(decide(draft,2,true));
+    saveCheckpoint(probe,probe,[...sample,{...sample[0],start:20600,end:20900}]);
+    assert.equal(loadCheckpoint(probe,probe).length,2);
+    f.reopen();
+    assert.deepEqual(await current(f.s),first);
+    const checked = await decide(first,2,true);
+    assert.deepEqual(checked.rows.map(r=>r.include),[false,true]);
+    assert.equal(checked.phase,'checked');
+    f.reopen();
+    assert.deepEqual(await f.add(),checked);
+    await assert.rejects(f.run(approve(checked)));
+});
 
 test('no release without individual decisions, latest revision and explicit confirmation',async t=>{
     const f = setup(t);

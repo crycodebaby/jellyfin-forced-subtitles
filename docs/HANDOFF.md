@@ -2,6 +2,13 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Sechste Runde ab `0c1e44c` · Gleichlautende Rufe
+
+- **Ergebnis.** [96 künstliche Szenen](TESTING.md#gleichlautende-rufe-an-der-fenstergrenze) mit 100 nötigen Äußerungen. Im bisherigen Ablauf 46 eindeutige zeitliche Zuordnungen, 52 fehlende und zwei mehrdeutige. 19 zusätzliche Vorschläge. Bei 10 ms späterem Beginn der zweiten Lesart verdoppelt sich die Zahl der offenen Entscheidungen. Weder vorher noch danach erfüllt eine Zuordnung beide Sprechzeitkriterien. Das ist ein gezielter Grenztest ohne reale Inferenz.
+- **Gegenbeleg.** Teilung anhand zweier kurzer Lesungen bringt fünf weitere eindeutige Zuordnungen und elf zusätzliche Fehlvorschläge. Drei der acht zeitlich passenden Entwürfe sind inhaltlich falsch. Kürzen nach einer einzigen Lesung erhöht die fehlende Zeit um 2.370 ms. Keine der fünf Varianten übernommen. Worker, Studio-Verhalten und Freigabe bleiben unverändert.
+- **Messung und Wiederanlauf.** `tools/studio-assignment.mjs` trennt Gleichstände, verlorene Zeit und eindeutig zusätzliche Zeilen auch bei überlagerten Stimmen. Unabhängige Aufzählung mit 1.854 Gegenproben. Nach Korrektur der Zählung und des Rückfalls im Versuch 297 Tests bestanden, ein Vulkan- und zwei YAMNet-Tests vorab ausgeschlossen. WPF-Filter, SQLite-Neustart und veränderte lose Prüfdateien getestet. `node tests/studio-repeat-report.mjs` liefert Code 2 und Fingerabdruck `4b2682ecbaf0ce8230293e9c8cbcacb702718f643daf1af7d41793fec414b12f`.
+- **Nächster Versuch.** Zuerst Anweisung, aktive Läufe und Branch prüfen. Von elf zugeordneten falschen Übersetzungen blieben sieben ohne Warnung. Vor allem entgegengesetzte Handlungsaufforderungen in `r04`, `r13`, `r23`, `l16` und `l17` untersuchen. Vorab neue unabhängige französisch-deutsche Kurzpaare mit sinngemäßen Varianten, Verneinungen, mehrdeutigen Verben und Zitaten fixieren. Warnungen bei richtigen und falschen Übersetzungen getrennt messen. Ohne unabhängige Bestätigung keine automatische Textkorrektur.
+
 ## Fünfte Runde ab `250bbe6` · Nachrückende Vorschläge
 
 - **Auswahl.** Sieben von [86 künstlichen Paaren](TESTING.md#nachrückende-vorschläge) verschmelzen vor der Prüfung. Bei den übrigen haben drei getrennt simulierte Gründe für das Zurückstellen der ersten Zeile denselben Effekt. Es rücken 35 von 38 nötigen zweiten Antworten, sieben Doppelungen, neun Fehlalarme, 20 Fragmente und acht unklare Lesarten nach. Zwei Antworten verfehlen die Referenzzeit komplett. Bei vier von acht inhaltlich falschen nötigen Entwürfen fehlt ein Texthinweis. Keine eigene Inferenz oder private Hörprobe.
