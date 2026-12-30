@@ -2,6 +2,13 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Vierte Runde ab `dc6fe6a` · Verlust am Fensterrand
+
+- **Gegenprobe.** Keine pauschale Übernahme von `mixedAudio` aus verworfenen Randlesarten. In der [Zeitgruppe](TESTING.md#überlappende-erkennungsfenster) würden sieben weitere Stellen prüfpflichtig. Nur eine trifft den Einwurf, drei verfehlen ihn zeitlich, drei sind Negativkontrollen. Der einzige Zusatztreffer bei versetzten Aktivitätsrastern bleibt ohne Sprachsignal bestehen. Ein größerer Hörbereich nimmt zusätzlichen Nachbardialog auf.
+- **Übersetzung.** Bei 54 künstlichen französischen Paaren würde der Mischhinweis auch alle 24 korrekten Vorschläge aus dem Entwurf entfernen. Das Zurückstellen der ersten Zeile kann eine vorher wegen Überlappung blockierte Folgezeile nachrücken lassen. Der Versuch bleibt im Testbereich. Unveränderte Worker-Prüfsumme, keine Änderung an Studio, Schwellen oder gespeicherten Entscheidungen.
+- **Wiederanlauf.** 278 Tests bestanden, ein Vulkan- und zwei YAMNet-Tests vorab ausgeschlossen. Geänderte Prüfdaten sperren die alte Freigabe ohne Spur, auch nach Neustart. Keine echte Inferenz oder Hörprobe. `node tests/studio-edge-report.mjs` meldet die Gegenbeispiele absichtlich mit Code 2. Fingerabdruck `6c55ab8956390e3a1881dc4e4f10738478677930f5db42f0433fa399b5096a22`.
+- **Nächster Versuch.** Zuerst Anweisung, aktive Läufe und Branch prüfen. Unabhängig testen, wann eine zuvor blockierte Folgezeile bereits im heutigen Ablauf ohne experimentellen Mischhinweis nachrücken kann. Die Fälle echte zweite Antwort, doppelte Lesart, deutsche Anschlussrede und abgeschnittene Übersetzung getrennt messen. Der Zweizeilentest in `tests/studio-edge.test.mjs` belegt bisher nur den Auswahlwechsel im simulierten Vergleich. Keine Rückschlüsse auf reale Filme.
+
 ## Dritte Runde ab `cb84f74` · Ausgelassene Einwürfe und Zeitbezug
 
 - **Erkennung.** In 32 synthetischen Zeitfällen bleiben sechs von 16 nötigen Äußerungen mit 2.465 ms ohne Pflichtprüfung. Sprachaktivität allein würde sechs zusätzliche positive und sechs zusätzliche negative Zeilen markieren. Musik ist schon prüfpflichtig. Der [freiwillige Textfilter](STUDIO.md#dialogprüfung-bei-neuen-importen) fand im zweiten Textsatz vier von 20 Einwürfen bei null Hinweisen auf 20 Kontrollen. Nach Ausschluss bekannter Textteile zwei von elf und null von 15. Ein separat geprüfter Liedtitel widerlegt Fehlalarmfreiheit. Keine neue akustische Schwelle oder Zeitkorrektur.

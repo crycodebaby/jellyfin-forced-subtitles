@@ -533,3 +533,33 @@ Show-WhisperStudio -Verify {
     assert.deepEqual(after.rows,[{...before.rows[0],requiresDecision:true}]);
     await assert.rejects(f.run(approve(after)));
 });
+
+test('new edge evidence invalidates an unsent no-track approval after a restart',async t=>{
+    const row={...word,language:'de',original:'Weiter.',status:'german',de:''};
+    const f=setup(t,{rows:[row]});
+    const approved=await f.run(approve(await f.checked()));
+    const {c,restart}=connection(t,f,approved);
+    const calls=recipient(t);
+    const original=f.s.binding(approved);
+    assert.equal(original.decision,'not_required');
+    f.save('review.json',[{...row,status:'unclear',mixedAudio:true,reason:'Musik mit möglicher Sprache.'}]);
+    markComplete(f.folder,false);
+    restart();
+    await assert.rejects(f.s.dispatch(await current(f.s),c));
+    assert.equal((await current(f.s)).phase,'stale');
+    assert.deepEqual(calls,[]);
+    const held=await f.analyze();
+    assert.notEqual(held.id,approved.id);
+    assert.equal(held.phase,'review');
+    assert.equal(held.done,0);
+    assert.equal(held.total,1);
+    const corrected=await f.run(edit(held,1,false,''));
+    const verified=await f.s.verifyModelRun(corrected,attest);
+    const fresh=await f.run(approve(verified));
+    assert.equal(f.s.binding(fresh).decision,'not_required');
+    assert.notEqual(f.s.binding(fresh).evidence,original.evidence);
+    restart();
+    await assert.rejects(f.s.dispatch(await current(f.s),c));
+    assert.equal((await current(f.s)).phase,'approved');
+    assert.deepEqual(calls,[]);
+});

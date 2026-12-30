@@ -57,6 +57,35 @@ V2 ergänzt nur einen Hinweis bei kurzen, parallel gebauten Aussagen oder Antwor
 
 Die 384 alten und neuen Textpaare durchlaufen zusätzlich beide Entwurfswege mit denselben simulierten Aktivitätswerten. Nur Hinweise und Version dürfen sich unterscheiden. Alle Übersetzungsvorschläge waren zuvor schon prüfpflichtig. Der WPF-Test mit echter Test-CLI beschränkt sich auf das Öffnen und Entscheiden in einer vorbereiteten temporären Datenbank. Die vorausgehende Analyse bekommt künstliche Messwerte. Keine Aussage zu echter ASR, Übersetzungsinferenz, privatem Filmmaterial oder zur Häufigkeit in der Bibliothek.
 
+### Überlappende Erkennungsfenster
+
+```powershell
+node --test tests/studio-edge.test.mjs tests/studio-provenance.test.mjs
+node --test "--test-name-pattern=^new edge evidence" tests/studio-state.test.mjs
+node tests/studio-edge-report.mjs
+```
+
+Der letzte Befehl liest nur die fest eingebundenen Kunstbeispiele und gibt Summen und Prüfsummen aus. Code 2 meldet konkrete Nachteile der pauschalen Übernahme. Ein fehlerfreier Regressionstest kann diese Nachteile bestätigen. Code 1 bedeutet einen technischen Fehler. Code 0 wäre keine Freigabe. Die vier unabhängig erstellten, mit SHA-256 fixierten Gruppen enthalten insgesamt 92 Szenen. Eingaben für die Auswertung sind jetzt bekannt. Für neue Blindversuche weitere Fälle zurückhalten.
+
+Je zwei gleichlautende deutsche Lesarten kommen aus überlappenden 20-Sekunden-Fenstern. Der Versuch verwendet die vorhandenen Funktionen zur Zusammenführung, zur Verarbeitung der simulierten Übersetzungsantwort und zur Anzeigeprüfung. Die Zuordnung zur Sprache und die Audioaktivität wurden künstlich vorgegeben. Bei den 22 Rasterfällen erzeugt der Test zuerst versetzte Aktivitätswerte für beide Fenster und ruft die echte Zeit- und Hinweisauswertung auf. Die Modelle laufen dabei nicht.
+
+Untersucht wird, was geschähe, wenn der beibehaltene Kern den Hinweis `mixedAudio` einer verworfenen Randlesart erhielte. Der Erzeuger sieht weder Szenenklasse noch Zielzeiten. Die vorgegebene fremde Äußerung zählt nur dann als zeitlich erreicht, wenn ihre Zeitspanne und die einer Pflichtprüfung einander tatsächlich schneiden. Vollständige und teilweise Überdeckung, verfehlte Zeit bei geöffneter Prüfung, fehlende Prüfung und Prüfungen negativer Szenen werden einzeln gezählt. Jede Zeile der Tabelle vergleicht den heutigen Stand mit dem Versuch.
+
+| Gruppe | Ziel / negativ | Vollständig | Teilweise | Prüfung außerhalb | Ohne Prüfung | Negative Prüfungen | Erreichte Zielzeit in ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Erste Gruppe | 14 / 14 | 10 → 13 | 0 → 0 | 0 → 0 | 4 → 1 | 9 → 13 | 4.740 → 5.560 |
+| Transfer | 13 / 13 | 3 → 5 | 1 → 4 | 1 → 2 | 8 → 2 | 5 → 11 | 1.570 → 3.270 |
+| Verschobene Zeiten | 10 / 6 | 2 → 3 | 1 → 1 | 2 → 5 | 5 → 1 | 2 → 5 | 610 → 850 |
+| Versetzte Raster | 12 / 10 | 0 → 1 | 0 → 0 | 0 → 0 | 12 → 11 | 1 → 1 | 0 → 420 |
+
+Keine dieser deutschen Lesarten erzeugt einen Untertitel. Keine Sprech- oder Anzeigezeit verschiebt sich. Die zusätzliche Prüfung im Rasterversuch bleibt auch dann bestehen, wenn man alle Sprachwerte auf 0,015 setzt. Bei gleichbleibender Sprache und Musikwerten von 0,025 entfällt sie. Verschiebt man das ganze Musiksignal um 480 ms, bleibt sie bestehen. Die Zusatzprüfung beruht hier auf der Musik im Umfeld. Begrenzung auf vollständig enthaltene Randlesarten hilft in den ersten drei Gruppen nicht. Mit ausschließlich segmentnahen Aktivitätswerten entfällt auch der einzelne Rastertreffer.
+
+**Hörbereich.** Bei den sieben zusätzlichen Prüfungen der Zeitgruppe enthalten die beibehaltenen Ausschnitte insgesamt 240 von 970 ms Zieldialog und 480 ms Nachbardialog bei 4.970 ms Gesamtlänge. Die Vereinigung beider Lesarten enthält 840 ms Zieldialog und 1.370 ms Nachbardialog bei 7.730 ms Gesamtlänge. Zwei Sekunden Kontext je Seite erfassen alle 970 ms und 2.580 ms Nachbardialog bei 32.970 ms Gesamtlänge. Diese Längen messen keine menschliche Bearbeitungszeit. Die ursprüngliche Randlesart gehört zudem nicht zum gebundenen Studioimport. Keine der Varianten wird als Zeitkorrektur verwendet.
+
+**Deutscher Entwurf.** Eine getrennte Belastungsprobe verwendet die 54 bekannten französischen Textpaare aus `studio-aspect-transfer.mjs` mit künstlich erfolgreichem Audit und zweiter Spracherkennung. Bei ausschließlich am Rand gesetztem Mischhinweis entfernt die pauschale Übernahme alle 24 korrekten, alle 24 falschen und alle sechs unklaren Vorschläge aus dem Entwurf. Der Wortlaut bleibt in der Prüfung unverändert. Bei einem zweiten, überlappenden Vorschlag kann durch die Zurückstellung die zuvor blockierte Folgezeile nachrücken. Das ist eine Veränderung der Auswahl, keine Veröffentlichung.
+
+**Wiederanlauf.** Ein geändertes Flag verändert den Schlüssel für die Übersetzungsantwort trotz gleicher Modellnachricht. Ein zusätzlicher Clip-Cache ändert dagegen keine bestätigte Studio-Fassung. Ändert sich das gebundene Prüfergebnis, entsteht ein neuer Auftrag. Die bisherige Freigabe ohne Spur war nach Wiederöffnung weder für die geänderte Quelle noch für die neu geprüfte Fassung verwendbar. Die Gegenstelle war simuliert und erhielt keinen Aufruf.
+
 ### Gegenprobe zu mehrteiliger Verneinung
 
 `node --test tests/studio-polarity.test.mjs` vergleicht die bisherige Warnung mit drei zusätzlichen Regeln auf unabhängig formulierten Textpaaren. Jede Spalte enthält die Warnungen der bisherigen Variante. Die beiden neuen Sätze sind durch getrennte SHA-256-Werte eingefroren. Vor der Übernahme musste die neue Regel weitere Fehler erkennen, ohne zusätzliche Warnungen auf richtigen Kontrollpaaren auszulösen.

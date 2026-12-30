@@ -47,6 +47,12 @@
 !/tests/studio-aspect-reference.mjs
 !/tests/studio-aspect-transfer.mjs
 !/tests/studio-embedded-experiment.mjs
+!/tests/studio-edge-experiment.mjs
+!/tests/studio-edge-report.mjs
+!/tests/studio-edge-reference.mjs
+!/tests/studio-edge-transfer.mjs
+!/tests/studio-edge-cells.mjs
+!/tests/studio-edge-alignment.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

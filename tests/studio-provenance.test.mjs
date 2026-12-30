@@ -532,3 +532,36 @@ test('same manifest keeps its v1 binding after reimport and changes only in a se
         await assert.rejects(other.execute(approve(job)));
     } finally { other.close(); }
 });
+
+test('a discarded edge cache never rewrites a signed review, changed worker evidence requires a new decision',async t=>{
+    const row={...german,original:'Weiter.',end:800};
+    const f=await prepare(t,{row});
+    const oldBinding=await f.s.modelBinding(f.job);
+    const signed=proof(oldBinding,[capture([row])]);
+    const verified=await f.s.verifyModelRun(f.job,signed);
+    const receipt=f.s.modelReceipt(verified);
+    assert.equal(verified.total,0);
+    // Clip caches are not among the signed worker artifacts. A later
+    // change there cannot authorize silently amending the saved review.
+    f.save('clip-0.json',{rows:[{...row,edge:true,mixedAudio:true}]});
+    f.reopen();
+    assert.deepEqual(await f.add(),verified);
+    assert.deepEqual(f.s.modelReceipt(verified),receipt);
+    f.save('review.json',[{...row,status:'unclear',mixedAudio:true,reason:'Musik mit möglicher Sprache.'}]);
+    markComplete(f.folder,false);
+    await assert.rejects(f.run(approve(verified)));
+    f.reopen();
+    assert.equal((await current(f.s)).phase,'stale');
+    const ready=await f.add();
+    assert.notEqual(ready.id,verified.id);
+    const held=await f.run(cmd(ready,'analyze'));
+    assert.equal(held.phase,'review');
+    assert.equal(held.total,1);
+    assert.equal(held.done,0);
+    assert.equal(held.rows[0].include,false);
+    assert.notEqual((await f.s.modelBinding(held)).manifest,oldBinding.manifest);
+    await assert.rejects(f.s.verifyModelRun(held,signed));
+    await assert.rejects(f.run(approve(held)));
+    f.reopen();
+    assert.deepEqual(await current(f.s),held);
+});
