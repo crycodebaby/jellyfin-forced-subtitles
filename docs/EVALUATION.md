@@ -2,6 +2,8 @@
 
 [Ergebnisse der ersten Messreihe](SCENE-RESULTS.md) · [Technische Durchführung](TESTING.md#referenzfenster-auswerten) · [Übergabe](HANDOFF.md)
 
+Die [Wertung v3](SCORING-V3.md) misst zusätzlich pro Äußerung Zeitabdeckung, eindeutige Paarung und technische Ausfälle. Ein Fenstertreffer aus v2 kann diese Prüfung verfehlen. Für die spätere redaktionelle Abnahme gilt der [französische Blindtest](BLINDTEST.md).
+
 Die zentrale Frage lautet, ob beim Ansehen einer deutschen Tonspur genau die benötigten Dialoge verständlich eingeblendet werden. Dafür sind drei Beobachtungen nötig. Hat die Anwendung die Stelle erkannt? Steht ein passender deutscher Text im Entwurf? Kann man ihn zur richtigen Zeit lesen?
 
 ## Referenz vor dem Test festlegen

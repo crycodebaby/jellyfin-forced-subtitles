@@ -2,6 +2,15 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Technische Szenenwertung v3 vom 30. Dezember 2026
+
+Ausgehend von `6927124` gibt es eine [separate Offline-Wertung](SCORING-V3.md) mit eigener Eingabeprüfung und einem reproduzierbaren synthetischen Vulkan-Lauf. Die drei bekannten v2-Fehlwertungen werden abgelehnt. Keine Änderung an Worker, Modell, Cache, produktiver Queue, Redaktion oder Freigabe. Rückweg über den bisherigen Szenentest. Für die Einzelprüfung die Zuweisung und die zusätzlichen Zeilen gemeinsam lesen.
+
+- Abschließende Windows-Prüfung mit 157 bestandenen Tests, davon 87 gezielt zur Qualität und 48 in der separaten Wiederanlauf- und Sicherheitsauswahl. Kein Fehler und keine übersprungenen Tests. Die Auswahlen sind Teil der Gesamtsuite. Die unabhängige Prüfung der Offline-Wertung sowie acht zusätzliche künstliche Sprachwechselprüfungen bestanden.
+- [Acht Audiokontrollen](SCENE-RESULTS.md#technische-gegenprobe-der-wertung-v3) mit echtem Vulkan und YAMNet, bewusst simulierter Übersetzung und Code 2. Beim zweiten Durchlauf blieben Übersetzungs-, Audit-, Prüf- und SRT-Hashes gleich. Die gesonderten Akustikzahlen kamen im zweiten Lauf hinzu.
+- Der echte lokale Übersetzungsversuch ist weiter offen. Ein Serverstart wurde zuvor blockiert. Keine Wiederholung oder Umgehung dieses Starts. Zuerst eine erlaubte, isolierte lokale Modellantwort belegen, dann die identischen Eingaben mit derselben eingefrorenen Referenz wiederholen. Keine Filterübernahme aus Simulationen.
+- Vor realen Vergleichen [Blindtest](BLINDTEST.md) und [GPU-Kontrollen](GPU-COMPARISON.md) beachten. Automatische Übernahme durch einen Media-Server nach Freigabe ist weiterhin Zukunftsarbeit.
+
 ## Szenenwertung 2 vom 30. Dezember 2026
 
 Auf Basis von `06b1cc5f` erweitert die [Szenenprüfung](TESTING.md#referenzfenster-auswerten) die fünf bisherigen Klassen um Stille, Umgebungsgeräusch sowie deutsche und fremdsprachige Rede über Geräuschen. Sie trennt auch Prüfurteile, Überhang und technisch ausgefallene Fenster. Am Worker wurde ausschließlich `inspect` für die Tests exportiert. Tonspurwahl, Filter, Caches, Entwürfe und Freigabe bleiben unverändert.

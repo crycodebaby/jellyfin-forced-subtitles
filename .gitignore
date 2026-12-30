@@ -24,6 +24,10 @@
 !/CHANGELOG.md
 !/tools/
 !/tools/scene-test.mjs
+!/tools/scene-matching.mjs
+!/tools/scene-evidence.mjs
+!/tools/scene-v3.mjs
+!/tools/scene-controls.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

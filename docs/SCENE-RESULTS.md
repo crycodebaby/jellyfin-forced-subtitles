@@ -1,5 +1,43 @@
 # Erkennung mit Filmszenen und Kontrollproben
 
+## Technische Gegenprobe der Wertung v3
+
+30. Dezember 2026, ausgehend von `6927124`. Der bestehende Worker und die v2-Wertung sind bytegleich geblieben. Die unabhängige Referenzprüfung bestätigte einschließlich Vulkan-Vergleich die früheren Fehlwertungen. Dieselben künstlichen Fehler blockieren in [v3](SCORING-V3.md) die technische Abnahme.
+
+| Feste Gegenprobe | Streng v2 | v3 | Befund |
+| --- | --- | --- | --- |
+| Eine passende Sekunde | 0 | 0 | Technischer Treffer, Bedeutung offen |
+| Eine Sekunde Referenz, zehn Sekunden Vorschlag | 0 | 2 | 9.000 ms Überhang |
+| Zehn Sekunden Referenz, eine Sekunde Vorschlag | 0 | 2 | 9.000 ms ungedeckt |
+| Zwei identische Vorschläge für eine Sekunde | 0 | 2 | Mehrdeutige Zuordnung, eine Dublette |
+| 200 ms passende Antwort mit 1.000 ms Anzeige | – | 0 bei Stille, 2 bei deutschem Anschluss | 800 ms Leseverlängerung, ohne separate Anzeigevorgabe keine Aussage zur redaktionellen Endzeit |
+
+Eine unabhängige technische Prüfung verglich die Zuordnung in 2.500 künstlichen Fällen mit einer vollständigen Suche und prüfte 1.867 Zeitkombinationen. Aus den Gegenbeispielen entstanden zusätzliche Regressionstests. Zwei einzeln tolerierte Zeitabweichungen dürfen zusammen keine halbe Sekunde Anzeige kosten. Eine 200-ms-Äußerung muss auch in einer Zusammenfassung abgedeckt sein. Eine akzeptierte Teilung mit einer Lücke von zwei Sekunden innerhalb von zehn Sekunden Rede scheitert trotz insgesamt 80 % Abdeckung.
+
+Die Nachprüfung mit 1.200 künstlichen Teilungen bestätigte die Messung der inneren Lücken. Die 250-ms-Grenze gilt je Lücke. Bei zwölf Sekunden Rede können drei Lücken von je 250 ms mit ausgewiesenen 750 ms Verlust noch bestehen. Die acht unabhängigen Vertragsfälle für französisch-deutsch-französischen Sprachwechsel bestanden. Die zwei technisch passenden Zeilen der Kontrolle behalten beide eine offene Bedeutung.
+
+Eine abschließende unabhängige Gegenprobe wies 32 Varianten unsichtbarer Zeichen in Quelle und Ziel zurück. 36 formatierte Kurzantworten mit mehreren Schriften bestanden. Der Test unterschied außerdem 20 von 21 Zeichen pro Sekunde und 84 von 85 Zeichen insgesamt. Für die Textprüfung bleibt die tatsächliche Darstellung im Player offen.
+
+### Gemessene Audiokontrollen
+
+Node 24.21.0 unter Windows x64, FFmpeg 9.0.2, Whisper large-v3-turbo-q5_0 auf Vulkan, Workflow 22 und YAMNet. Die Modellliste, Übersetzung und Bedeutungsprüfung waren simuliert. Ein Testskript übernahm jede angefragte Textzeile als fremdsprachigen Vorschlag. Es liegt keine echte lokale Übersetzungsantwort für diese Messung vor.
+
+Die acht Szenen von `tools/scene-controls.mjs` liefen mit elf bestätigten GPU-Gruppen durch. Die vor dem Lauf erzeugte technische Referenz hat SHA-256 `9b07379af0ef957f633089009d6b4654ffcd3d0f9fb9a5003ec0bbfdd6cac8c9`. Originale, Szenenpfade und Prüflisten bleiben lokal. Mehrere Fälle teilen Tonmaterial. Es handelt sich um Gegenproben ohne unabhängige Filmhörreferenz.
+
+In den letzten zwei Durchgängen stimmten Konfiguration und die fünf Stufenprüfsummen je Szene überein. Die Offline-Wiederholung des letzten Laufs lieferte denselben vollständigen JSON-Bericht. SHA-256 der Regeln war `b03f1be8dd1fdc08477f8bdf08756cf3725902a4ccae5e2256a395b10eb3e2dc`, der drei Wertungsmodule zusammen `215a2c16b1a26547d79ffc86cbb0efcc98bae656d9dfddf39bf7b6cd3d693047`. Auch die beiden Fehlalarme bestanden die separate technische SRT-Prüfung der sechs vorhandenen Entwürfe. Eine gültige SRT-Struktur sagt nichts über den tatsächlichen Übersetzungsbedarf aus.
+
+| Eingabe | Beobachtung |
+| --- | --- |
+| Konstantes Satzzeichen, 11.999 / 12.000 / 12.001 ms Zeilenlänge | Erst die dritte Zeile bleibt wegen geringer Textdichte offen. |
+| Sprachprobe mit angefügter Stille, 19.999 / 20.000 / 20.001 ms Quellenlänge | Derselbe Vorschlag von 0 bis 10.400 ms. Erst im dritten Fall drei kurze Proben und eine positive Sprachbestätigung. Eine weitere Zeile bleibt offen. |
+| Je 11 s rosa Rauschen, Seeds 1205 und 1206 | Ein Zeichen ohne Buchstaben bzw. zehn Zeichen mit acht Buchstaben. Beide werden mit der Simulation zu Fehlalarmen. Separat jeweils 0 von 22 Frames mit Sprachwert ab 0,42. |
+| Je 40 s Rauschen mit denselben Seeds | Zwei textarme Zeilen je Fall zur Prüfung. Keine kurze Gegenprobe, da vorher keine direkten Kandidaten übrig blieben. |
+| 40 s Rauschen mit Sprachprobe von Sekunde 15 bis 26 | Zeilen 0–22, 18–23 und 23–26 s, davon die mittlere im Zeitkonflikt. Alle drei hatten `speechConfirmed`. Die erste enthielt 13 von 45 Frames mit Sprachhinweis, begann aber 15 s vor der eingesetzten Sprache. Elf kurze Proben. |
+
+**Ergebnis der acht Szenen.** Technisch vollständiger Lauf mit Code 2. Zwei reine Fehlalarme, ein Übergriff in einen Negativbereich, drei nicht zugeordnete Vorschläge einschließlich der zwei Fehlalarme und sechs offene Zeilen. Alle sieben direkten Vorschläge haben ungeprüfte Bedeutung und keine unabhängig bestätigte Zielsprache. Die ersten drei Referenzen umfassen bewusst die vollständige elfsekündige Datei. Das um 600 ms frühere Ende überschreitet die vorläufige Toleranz. Daraus folgt kein Beleg für ein fehlendes Wort. Im Mischfall lässt das eindeutig zugeordnete Paar 4.000 ms offen, die Vereinigung aller direkten Vorschläge nur 1.000 ms. Die weitere Zeile darf ohne Einzelprüfung den ersten Treffer nicht ergänzen.
+
+Einzelne kurze, auch nichtlateinische Antworten wurden in Regeltests als künstliche Erkennungszeilen geprüft. Die gleichbleibende Sprache mit und ohne Störsignal ist keine unabhängige Hörkontrolle. Die [französische Blindprüfung](BLINDTEST.md), echte Übersetzung, tatsächliche Playerzeiten und [CUDA-Vergleich](GPU-COMPARISON.md) bleiben offen. Es wurde kein neuer Audiofilter aktiviert.
+
 ## Geräuschkontrollen am 30. Dezember 2026
 
 **Entwicklungstest mit simulierter Übersetzung.** Ausgangsstand `06b1cc5f`, Szenenwertung 2. Die automatische Spracherkennung blieb unverändert. Im Worker kam nur der Export von `inspect` für den Tonspurtest hinzu. Windows x64, PowerShell 7.7.0, Node 24.21.0, FFmpeg und FFprobe 9.0.2, RTX 5070 Ti, Vulkan, Whisper large-v3-turbo-q5_0, Gruppengröße 16. Die Modellliste, Übersetzung und Bedeutungsprüfung lieferte `fakeOllama` aus `tests/pipeline.test.mjs`. Diese Simulation erklärt jede an sie übergebene Textzeile zum fremdsprachigen Vorschlag und bestätigt deren Bedeutung.

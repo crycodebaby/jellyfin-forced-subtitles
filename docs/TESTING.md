@@ -6,6 +6,8 @@ Arbeite in PowerShell 7 auf Windows x64, im Stamm einer isolierten Projektkopie.
 
 ## Schneller Einstieg
 
+Für neue Vergleiche die [technische Szenenwertung v3](SCORING-V3.md) mit eingefrorener Referenz, Inventar und Laufdaten verwenden. Die Fensterprüfung weiter unten beschreibt den unveränderten v2-Rückweg. Die getrennte Vulkan-Diagnose braucht eine isolierte GPU-Zeit und simuliert bewusst die Übersetzung.
+
 ```powershell
 node --test tests/quality.test.mjs
 node --test "tests/*.test.mjs"
