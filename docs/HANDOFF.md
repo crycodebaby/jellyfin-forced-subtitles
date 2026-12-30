@@ -2,6 +2,12 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## MED-1.2c · Lokale Übergabe nach redaktioneller Freigabe
+
+Aufbauend auf `7ca5f79` sind die bestehenden Prüfungen `editorialApproval` und `assertSource` importierbar. Der neue [Versandweg](ARCHITECTURE.md#freigegebene-untertitel-im-lokalen-test) bleibt von der laufenden Anwendung getrennt. 165 von 165 Tests bestanden, darunter acht neue [Übergabeprüfungen](TESTING.md#übergabe-an-den-media-server). Die getrennte HTTP-Probe im Serverprojekt bestätigte auch den Rückwechsel und die Wiedergabe der geprüften Textfassung nach Schließen des Versands und Neustart des Servers.
+
+Die erneute Offline-Auswertung des passenden v3-Berichts stimmt mit dem gespeicherten Ergebnis überein. Zwei Fehlalarme im Rauschen und eine um 15 Sekunden zu früh beginnende Zeile bleiben bestehen. Die Übersetzung war simuliert. Weitere Priorität haben lokaler Übersetzungsnachweis und unabhängige Hörprüfung. Kein Eingriff in die produktive Queue oder den Monitor. Rückweg durch Schließen des Testaufbaus.
+
 ## Technische Szenenwertung v3 vom 30. Dezember 2026
 
 Ausgehend von `6927124` gibt es eine [separate Offline-Wertung](SCORING-V3.md) mit eigener Eingabeprüfung und einem reproduzierbaren synthetischen Vulkan-Lauf. Die drei bekannten v2-Fehlwertungen werden abgelehnt. Keine Änderung an Worker, Modell, Cache, produktiver Queue, Redaktion oder Freigabe. Rückweg über den bisherigen Szenentest. Für die Einzelprüfung die Zuweisung und die zusätzlichen Zeilen gemeinsam lesen.
@@ -9,7 +15,7 @@ Ausgehend von `6927124` gibt es eine [separate Offline-Wertung](SCORING-V3.md) m
 - Abschließende Windows-Prüfung mit 157 bestandenen Tests, davon 87 gezielt zur Qualität und 48 in der separaten Wiederanlauf- und Sicherheitsauswahl. Kein Fehler und keine übersprungenen Tests. Die Auswahlen sind Teil der Gesamtsuite. Die unabhängige Prüfung der Offline-Wertung sowie acht zusätzliche künstliche Sprachwechselprüfungen bestanden.
 - [Acht Audiokontrollen](SCENE-RESULTS.md#technische-gegenprobe-der-wertung-v3) mit echtem Vulkan und YAMNet, bewusst simulierter Übersetzung und Code 2. Beim zweiten Durchlauf blieben Übersetzungs-, Audit-, Prüf- und SRT-Hashes gleich. Die gesonderten Akustikzahlen kamen im zweiten Lauf hinzu.
 - Der echte lokale Übersetzungsversuch ist weiter offen. Ein Serverstart wurde zuvor blockiert. Keine Wiederholung oder Umgehung dieses Starts. Zuerst eine erlaubte, isolierte lokale Modellantwort belegen, dann die identischen Eingaben mit derselben eingefrorenen Referenz wiederholen. Keine Filterübernahme aus Simulationen.
-- Vor realen Vergleichen [Blindtest](BLINDTEST.md) und [GPU-Kontrollen](GPU-COMPARISON.md) beachten. Automatische Übernahme durch einen Media-Server nach Freigabe ist weiterhin Zukunftsarbeit.
+- Vor realen Vergleichen [Blindtest](BLINDTEST.md) und [GPU-Kontrollen](GPU-COMPARISON.md) beachten. Die Übernahme nach Freigabe wurde anschließend im isolierten MED-1.2c-Pilot geprüft.
 
 ## Szenenwertung 2 vom 30. Dezember 2026
 

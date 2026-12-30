@@ -14,6 +14,7 @@ Arbeite in einer separaten Windows-Projektkopie. Nutze für Tests ein eigenes Ar
 | Reale Filmszenen | `tools/scene-test.mjs`, [Bewertungsplan](docs/EVALUATION.md) | `scenes.test.mjs`, dann [lokale Referenzfenster](docs/TESTING.md#referenzfenster-auswerten) |
 | Suche, Stopp, Wiederanlauf | `auto.mjs`, `runQueue` in `subtitle-queue.mjs` | `auto.test.mjs` |
 | Freigabe und Dateischutz | `publish`, `Test-FilmSubtitles.ps1` | `safety.test.mjs` |
+| Übergabe an den Media Server im Test | [Ablauf](docs/ARCHITECTURE.md#freigegebene-untertitel-im-lokalen-test), `tools/media-handoff.mjs` | `media-handoff.test.mjs` |
 | Monitor und Filmauswahl | `whisper-library.ps1`, `whisper-monitor.ps1` | `monitor.test.mjs`, `queue.test.mjs`, `safety.test.mjs` |
 | Startprüfung und Modellliste | `doctor.mjs`, `checkInstallation` und `listLocalModels` in `subtitle-queue.mjs` | `doctor.test.mjs` |
 | Einrichtung und SRT-Validierung | `Setup.ps1`, `Test-FilmSubtitles.ps1` | `release.test.mjs` |

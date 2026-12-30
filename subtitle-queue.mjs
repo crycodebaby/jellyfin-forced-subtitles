@@ -1548,6 +1548,8 @@ async function runQueue(path, statusPath, drive) {
 
 // Bind every decision to the exact source metadata, transcript and final SRT.
 // The receipt records manual review. It cannot certify linguistic correctness.
+export { editorialApproval, assertSource };
+
 function editorialApproval(folder) {
     const snapshot = new Map();
     function capture(name) {

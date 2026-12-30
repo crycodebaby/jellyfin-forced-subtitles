@@ -10,6 +10,7 @@ Für neue Vergleiche die [technische Szenenwertung v3](SCORING-V3.md) mit eingef
 
 ```powershell
 node --test tests/quality.test.mjs
+node --test tests/media-handoff.test.mjs
 node --test "tests/*.test.mjs"
 git diff --check
 ```
@@ -28,6 +29,12 @@ Werte **bestanden**, **fehlgeschlagen** und **übersprungen** getrennt aus. Repr
 | `pipeline.test.mjs` | Echte FFmpeg-Verarbeitung, Vulkan-Whisper, Ausfall und Wiederaufnahme mit gespeicherter Transkription | JFK-Sprachprobe mit simulierter Ollama-Antwort. Ohne lokale Komponenten wird der Test übersprungen. |
 | `benchmark.test.mjs` | Auswertung von Messreihen | Kein Nachweis der Geschwindigkeit auf einer bestimmten GPU |
 | `release.test.mjs` | Offline-Setup, Integrität, SRT-Fehler, Zeitmarken bis 48 Stunden | Synthetische Pakete. Für den Rundlauf mit FFmpeg muss die ausführbare Datei verfügbar sein. |
+
+## Übergabe an den Media Server
+
+[Acht Tests](../tests/media-handoff.test.mjs) mit eigener temporärer SQLite-Datenbank und künstlicher Redaktion. Die Netzantworten sind simuliert. Abbruch vor und nach dem Auftrags- sowie Quittungs-Commit geschieht in echten Kindprozessen. Die Wiederholungen prüfen unter anderem eine verlorene Antwort, veraltete Belege, falschen Text mit dazu passender Prüfsumme und einen zweiten fälligen Auftrag während einer Wartezeit.
+
+Für den gemeinsamen Nachweis im separaten Serverprojekt `SMAIRYS_KLARA` im Testprozess auf diesen geprüften Arbeitsordner setzen und `node --test tests/publication.test.ts` mit FFmpeg und FFprobe ausführen. Die gemeinsame Prüfung muss tatsächlich laufen. Sie verbindet beide Module über lokales HTTP mit einer synthetischen Film- und Textfassung. Weder Sprachqualität noch Wiedergabe am Fernseher werden damit abgenommen.
 
 ## Echte Filmszenen und Übersetzung
 

@@ -28,6 +28,7 @@
 !/tools/scene-evidence.mjs
 !/tools/scene-v3.mjs
 !/tools/scene-controls.mjs
+!/tools/media-handoff.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs
