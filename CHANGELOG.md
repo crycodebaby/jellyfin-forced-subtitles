@@ -1,5 +1,11 @@
 # Änderungen
 
+## Zusammenführung vom 30. Dezember 2026
+
+- Die Startprüfung prüft das Whisper-Modell und die lokale Modellliste. Der Aufruf mit `--tools-only` funktioniert ohne laufenden Übersetzungsdienst.
+- Automatik und Einzelaufträge lehnen gemeldete Remote-Modelle ab. Ein Fehler eines laufenden Dienstes startet keine zweite Ollama-Instanz.
+- Die Windows-Prüfungen decken den Wiederanlauf bei gesperrten Dateien, die getrennte Fortschrittsanzeige und die Verarbeitung unsicherer Übersetzungen ab.
+
 ## Windows-Beta vom 21. Dezember 2026
 
 ### Automatik fortsetzen

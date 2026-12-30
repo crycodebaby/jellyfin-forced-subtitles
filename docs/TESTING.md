@@ -16,6 +16,7 @@ Werte **bestanden**, **fehlgeschlagen** und **übersprungen** getrennt aus. Repr
 
 | Nachweis | Was er belegt | Grenze |
 | --- | --- | --- |
+| `doctor.test.mjs` | Modellprüfsumme, lokale Modelllisten, Fehler beim Dienststart, abgelehnte Remote-Modelle und Rückgabecodes | Simulierte Dienste und abgefangene Prozessstarts. Echte Werkzeuge separat mit der Startprüfung prüfen. |
 | `quality.test.mjs` | Zeitversatz, wiederholte Zurufe, Sprachkonflikte, Übersetzungsschema und Integrität von Zwischenständen | Vorgegebene Erkennungsdaten |
 | `translation.test.mjs` | Widersprüchliche Sprachhinweise, Abbruch einer blockierten Anfrage, lokale llama.cpp-Endpunkte und Zuordnung der IDs | Simulierte HTTP-Anfragen, keine semantische Prüfung |
 | `auto.test.mjs` | Ordnersuche mit 1.001 Testdateien, Übergabe in 126 Gruppen, Sperren, Pause, Prozessabbruch und Fortsetzung | Der Lasttest simuliert die nachgelagerte Filmverarbeitung. Der Absturztest beendet den Koordinator während einer simulierten Modellabfrage. |

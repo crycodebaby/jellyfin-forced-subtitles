@@ -16,6 +16,12 @@
 
 Die Automatik verwendet eine eigene Sperre. Die Warteschlange serialisiert Analyse und Freigabe. Ein Stoppsignal ist eine Anforderung. Erst wenn der zuständige Prozess beendet ist, lässt sich eine Pause sicher von laufender Arbeit unterscheiden. Nach einem Absturz Sperren und Status gemeinsam prüfen. Keine Dateien auf Verdacht löschen.
 
+### Startprüfung und lokale Übersetzung
+
+`node doctor.mjs` liest weder Bibliotheken noch Warteschlangen. Es prüft die Windows-Werkzeuge und die Modellprüfsumme und fragt die Modellliste von Ollama oder llama.cpp über die Loopback-Adresse ab. Weiterleitungen, Cloud-Modellnamen und als entfernt gekennzeichnete Modelle sind ausgeschlossen. Die Modellliste allein beweist nicht, wo ein selbst konfigurierter Server Anfragen verarbeitet.
+
+Die Automatik legt zunächst ihren Status an und sucht Filmdateien. Bei offenen Aufträgen prüft sie vor der ersten Gruppe die Werkzeuge und das Modell einmal über `--tools-only`. Direkte Aufträge über `analyze` und `drive` prüfen das Whisper-Modell nach der Stoppkontrolle selbst. Jeder Worker kontrolliert vor dem ersten Film die Modellliste. Nur bei einer abgelehnten Verbindung zu Ollama darf er den lokalen Dienst selbst starten. Zeitüberschreitungen, ungültige Antworten und fehlende Modelle führen zum Abbruch. llama.cpp muss bereits laufen.
+
 ### Status richtig auswerten
 
 Der Worker bündelt Prozentmeldungen pro Sekunde. Phasenwechsel werden sofort versucht. Bei einer Windows-Dateisperre hält er nur den neuesten Stand im Speicher und versucht die Anzeige mit wachsendem Abstand erneut. Ein gesperrtes Verlaufsprotokoll erzeugt eine Warnung. Auch der Koordinator darf eine gesperrte Zwischenanzeige nachholen. Beim Abschluss müssen beide Prozesse ihren Endstand schreiben. Ein dauerhafter Fehler darf keinen erfolgreichen Abschluss vortäuschen.

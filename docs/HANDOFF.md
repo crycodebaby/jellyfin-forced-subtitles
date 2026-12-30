@@ -2,6 +2,14 @@
 
 [Prioritäten](../GOAL.md) · [Code-Einstieg](../AGENTS.md) · [Testplan](TESTING.md)
 
+## Zusammenführung vom 30. Dezember 2026
+
+Die Windows-Entwicklung und der frühere Zweig für die Startprüfung sind zusammengeführt. Vor dem Arbeiten auch unversionierte Änderungen prüfen. Ausschließlich in einer separaten Kopie testen. Bestehende Installationen, Entwürfe und pausierte Warteschlangen bleiben unangetastet.
+
+- Die isolierte Windows-Suite bestand mit 124 von 124 Tests. Der Pipeline-Test nutzte FFmpeg, Whisper Vulkan und die mitgelieferte Sprachprobe. Die Übersetzung und Fehlerantworten waren simuliert.
+- Die Prüfung der Werkzeuge samt Modellprüfsumme bestand. Die vollständige Startprüfung meldete bei der Abnahme einen nicht erreichbaren lokalen Ollama-Dienst. Ein echter Übersetzungslauf und die Qualitätsprüfung über eine große Bibliothek stehen aus.
+- Die GitHub-Prüfung verwendet synthetische Eingaben. Ohne installierte GPU-Komponenten überspringt sie die lokale Pipeline. Ein erfolgreicher Quellcodeabgleich aktualisiert keine laufende Installation.
+
 ## Arbeitsstand vom 22. Dezember 2026
 
 Bei Dateisperren zuerst die Tests in `tests/resilience.test.mjs`, `tests/auto.test.mjs` und `tests/pipeline.test.mjs` ausführen. Die Windows-Tests blockieren echte Dateihandles. Der Pipeline-Test verwendet FFmpeg und Vulkan mit einer Testaufnahme sowie simulierte Modellantworten und HTTP-Fehler. Er prüft die Wiederverwendung des Audioergebnisses und den Entwurf ohne Veröffentlichung. Für die Ergebnisqualität bleibt eine separate Prüfung am Originalton erforderlich.

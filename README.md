@@ -15,8 +15,6 @@ Ein Film läuft auf Deutsch. Für ein kurzes Gespräch wechseln zwei Figuren ins
 
 Nach fünf Minuten ohne neue Statusmeldung wechselt die Anzeige in einen Wartezustand. Das allein bedeutet noch keinen Absturz. Der Monitor hält die Verarbeitung dabei nicht an. Für eine ruhige Darstellung setze vor dem Start in PowerShell `$env:JFS_REDUCED_MOTION = 1`.
 
-*Beispiel mit fiktiven Filmen. Oben siehst du den Fortschritt, unten die Stellen des ausgewählten Films. „3 / 3 erledigt“ bedeutet, dass die Analyse beendet ist. Drei Zeilen warten hier noch auf deine Entscheidung.*
-
 ## Vom Dialog zur Untertitelspur
 
 Die **Automatik** durchsucht einen lokalen Filmordner mit Unterordnern. Über die **Jellyfin-Auswahl** kannst du einzelne Titel vorbereiten. Für einen kurzen Probelauf gibt es **Ausschnitt testen**. Dieser Modus testet die Transkription ohne Übersetzung.
@@ -61,6 +59,8 @@ node tools/music/install.mjs
 node tools/music/install.mjs --verify
 ```
 
+Die Automatik prüft die Werkzeuge nach der Ordnersuche, bevor sie den ersten Auftrag startet. Ist Ollama ausgeschaltet, kann der erste Analyseauftrag es bei abgewiesener Verbindung lokal starten. Bei einer fehlerhaften Antwort eines laufenden Dienstes bleibt die Analyse angehalten. Prüfe dann den Dienst und wiederhole die Startprüfung.
+
 ### Was das Setup lädt
 
 Das Skript prüft neue Downloads per SHA-256, entpackt [whisper.cpp mit Vulkan](https://github.com/SubtitleEdit/support-files/releases/tag/whispercpp-197) und installiert [Large V3 Turbo Q5_0](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin) sowie die [JFK-Sprachprobe](https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav) im Projektordner. Bereits vorhandene Programmordner bleiben erhalten.
@@ -76,7 +76,7 @@ ollama list
 ./run-whisper.ps1 -InputFile ./samples/jfk.wav -Language en -DurationSeconds 11
 ```
 
-`-VerifyOnly` vergleicht Whisper, Sprachprobe und Modell mit den erwarteten SHA-256-Prüfsummen, ohne Dateien herunterzuladen. Die Startprüfung kontrolliert die lokalen Werkzeuge. Prüfe in der Modellliste, ob `qwen3.5:9b-q8_0` verfügbar ist. Der letzte Aufruf erzeugt unter `runs/` eine englische `raw.srt`. Er testet die Spracherkennung ohne Übersetzung.
+`-VerifyOnly` vergleicht Whisper, Sprachprobe und Modell mit den erwarteten SHA-256-Prüfsummen, ohne Dateien herunterzuladen. Die Startprüfung kontrolliert die Werkzeuge, die Prüfsumme des Whisper-Modells und die Modellliste des gewählten lokalen Übersetzungsdienstes. Sie startet keinen Server und liest keine Filmordner. Wenn du nur die Installation ohne laufenden Übersetzungsdienst prüfen willst, verwende `node doctor.mjs --tools-only`. Der letzte Aufruf erzeugt unter `runs/` eine englische `raw.srt`. Er testet die Spracherkennung ohne Übersetzung.
 
 ### Alternative für einen vorhandenen llama.cpp-Server
 

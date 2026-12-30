@@ -392,7 +392,7 @@ async function run(input, preview, retryFirst = false) {
                 state.phase = 'Vorbereitung';
                 persist(state);
                 checkDisk();
-                const check = await worker(['doctor.mjs']);
+                const check = await worker(['doctor.mjs', '--tools-only']);
                 if (check.code !== 0) throw new Error(check.error);
                 state.phase = 'Analyse';
                 persist(state);

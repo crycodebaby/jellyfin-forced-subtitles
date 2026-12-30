@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { lstatSync, realpathSync } from 'node:fs';
+import { createReadStream, lstatSync, realpathSync } from 'node:fs';
 import { constants, appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, copyFileSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
 import { dirname, extname, join, parse, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,27 +13,50 @@ const model = process.env.JFS_TRANSLATION_MODEL || 'qwen3.5:9b-q8_0';
 const ollama = 'http://127.0.0.1:11434';
 const llamaPort = process.env.JFS_LLAMA_PORT;
 const backend = llamaPort ? 'llama.cpp' : 'ollama';
-if (llamaPort && (!/^[1-9]\d{0,4}$/.test(llamaPort) || Number(llamaPort) > 65535)) {
-    throw new Error('JFS_LLAMA_PORT muss eine lokale Portnummer zwischen 1 und 65535 sein.');
+function validatePort(port) {
+    if (port && (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)) {
+        throw new Error('JFS_LLAMA_PORT muss eine lokale Portnummer zwischen 1 und 65535 sein.');
+    }
 }
-const ffprobe = join(process.env.JFS_FFMPEG_DIR || join(process.env.ProgramFiles, 'Jellyfin', 'Server'), 'ffprobe.exe');
-const ffmpeg = join(process.env.JFS_FFMPEG_DIR || join(process.env.ProgramFiles, 'Jellyfin', 'Server'), 'ffmpeg.exe');
+validatePort(llamaPort);
+function mediaTools(env) {
+    const bin = env.JFS_FFMPEG_DIR || join(env.ProgramFiles || '', 'Jellyfin', 'Server');
+    return { ffprobe: join(bin, 'ffprobe.exe'), ffmpeg: join(bin, 'ffmpeg.exe'), pwsh: env.JFS_PWSH || 'pwsh' };
+}
+const { ffprobe, ffmpeg, pwsh } = mediaTools(process.env);
 const whisper = join(root, 'tools', 'whisper-vulkan', 'whisper-cli.exe');
 const whisperModel = join(root, 'models', 'ggml-large-v3-turbo-q5_0.bin');
-const pwsh = process.env.JFS_PWSH || 'pwsh';
+
+const expectedWhisperHash = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2';
+
+export async function verifyModel(path, digest = expectedWhisperHash) {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path)) hash.update(chunk);
+    if (hash.digest('hex') !== digest) throw new Error('Whisper-Modell beschädigt oder falsche Version. Setup prüfen.');
+}
 
 // Ollama is started and checked by analyze, which owns its lifecycle.
-export function checkInstallation() {
-    for (const file of [whisperModel, whisper, ffmpeg, ffprobe, join(root, 'Test-FilmSubtitles.ps1')]) {
+export function checkInstallation(env = process.env) {
+    batchSize(env.JFS_BATCH_SIZE);
+    validatePort(env.JFS_LLAMA_PORT);
+    if (process.platform !== 'win32' || process.arch !== 'x64' || Number(process.versions.node.split('.')[0]) < 24) {
+        throw new Error('Windows x64 und Node.js 24 oder neuer erforderlich.');
+    }
+    const { ffprobe, ffmpeg, pwsh } = mediaTools(env);
+    const engine = dirname(whisper);
+    for (const file of [whisperModel, whisper, join(engine, 'ggml-vulkan.dll'), join(engine, 'whisper.dll'),
+        ffmpeg, ffprobe, join(root, 'Test-FilmSubtitles.ps1')]) {
         const info = statSync(file, { throwIfNoEntry: false });
         if (!info?.isFile() || !info.size) throw new Error('Datei fehlt oder ist leer: ' + file);
     }
     for (const [file, args] of [[ffmpeg, ['-version']], [ffprobe, ['-version']],
-        [whisper, ['--help']], [pwsh, ['-NoProfile', '-Version']]]) {
+        [whisper, ['--help']], [pwsh, ['-NoProfile', '-NonInteractive', '-Command',
+            "if ($PSVersionTable.PSVersion -lt [version]'7.2') { exit 1 }"]]]) {
         const result = spawnSync(file, args, { windowsHide: true, timeout: 15000, stdio: 'ignore' });
         if (result.status !== 0) throw new Error('Startprüfung fehlgeschlagen: ' + file +
             ' (' + (result.error?.message ?? result.status) + ')');
     }
+    return whisperModel;
 }
 const read = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -664,25 +687,51 @@ async function transcribeGroup(source, folder, coreStarts, checkStop, reportClip
     }
 }
 
+export async function listLocalModels(port, request = fetch) {
+    validatePort(port);
+    const url = port ? 'http://127.0.0.1:' + port + '/v1/models' : ollama + '/api/tags';
+    try {
+        const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        if (!port) return data?.models ?? [];
+        return Array.isArray(data?.data) ? data.data.map(item => ({ ...item, name: item?.id })) : [];
+    } catch (cause) {
+        throw new Error((port ? 'llama.cpp' : 'Ollama') + ' antwortet nicht lokal. Dienst prüfen.', { cause });
+    }
+}
+
+export function validateModelName(name) {
+    if (!name?.trim() || /cloud/i.test(name)) throw new Error('Lokales Übersetzungsmodell auswählen.');
+}
+
+export function requireLocalModel(models, name, port) {
+    validateModelName(name);
+    const item = Array.isArray(models) && models.find(entry => entry?.name === name);
+    if (!item) throw new Error((port ? 'llama.cpp' : 'Ollama') + '-Modell fehlt. Lokale Modellliste prüfen.');
+    if (item.remote_model || item.remote_host || item.details?.remote_host || item.details?.remote_model) {
+        throw new Error('Remote-Modell abgelehnt. Bitte ein lokales Modell verwenden.');
+    }
+}
+
 async function localApi(path, body, signal) {
-    const url = llamaPort ? 'http://127.0.0.1:' + llamaPort + (body ? '/v1/chat/completions' : '/v1/models') : ollama + path;
-    if (llamaPort && body) body = {
+    const url = llamaPort ? 'http://127.0.0.1:' + llamaPort + '/v1/chat/completions' : ollama + path;
+    if (llamaPort) body = {
         model, messages: body.messages, stream: false, temperature: 0, max_tokens: 3072,
         chat_template_kwargs: { enable_thinking: false },
         response_format: { type: 'json_schema', json_schema: { name: 'subtitles', strict: true, schema: body.format } },
     };
     const response = await fetch(url, {
         redirect: 'error',
-        method: body ? 'POST' : 'GET',
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: body && JSON.stringify(body),
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(body ? 300000 : 3000),
+        body: JSON.stringify(body),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000),
     });
     if (!response.ok) throw Object.assign(new Error(`${llamaPort ? 'llama.cpp' : 'Ollama'} antwortet mit HTTP ${response.status}.`), { httpStatus: response.status });
     const data = await response.json();
     if (!llamaPort) return data;
-    return body ? { message: data.choices?.[0]?.message } :
-        { models: data.data?.map(item => ({ name: item.id })) };
+    return { message: data.choices?.[0]?.message };
 }
 
 class TranslationFormatError extends Error {}
@@ -1403,22 +1452,34 @@ async function runQueue(path, statusPath, drive) {
         progress.send(true);
         progress.check();
         checkStop();
-        let tags;
-        try { tags = await localApi('/api/tags'); } catch (error) {
+        validateModelName(model);
+        // auto.mjs checks the shared weights once before its first batch.
+        // Direct queue and drive commands do not have that coordinator.
+        if (!process.env.JFS_AUTO_PARENT_PID) {
+            await verifyModel(whisperModel);
+            checkStop();
+        }
+        let models;
+        try { models = await listLocalModels(llamaPort); } catch (error) {
             if (llamaPort) throw new Error('Lokaler llama.cpp-Server nicht erreichbar. ' + error.message);
+            // Only a refused loopback connection indicates a missing listener.
+            // Never start a second server on HTTP, parsing or timeout errors.
+            if (error.cause?.cause?.code !== 'ECONNREFUSED') throw error;
+            checkStop();
             server = spawn('ollama.exe', ['serve'], {
                 windowsHide: true, stdio: 'ignore', env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434' },
             });
             let launchError;
             server.on('error', error => { launchError = error; });
-            for (let attempt = 0; attempt < 20 && !tags; attempt++) {
+            for (let attempt = 0; attempt < 20 && !models; attempt++) {
                 await delay(500);
                 checkStop();
                 if (launchError) throw launchError;
-                try { tags = await localApi('/api/tags'); } catch { /* Wait for local Ollama. */ }
+                try { models = await listLocalModels(llamaPort); } catch { /* Wait for local Ollama. */ }
             }
         }
-        if (!tags?.models?.some(item => item.name === model)) throw new Error(`Lokales ${llamaPort ? 'llama.cpp' : 'Ollama'}-Modell nicht verfügbar: ${model}`);
+        if (!models) throw new Error('Ollama antwortet nicht lokal. Dienst prüfen.');
+        requireLocalModel(models, model, llamaPort);
         let failed = 0;
         for (const [index, entry] of entries.entries()) {
             const item = state.items[index];
