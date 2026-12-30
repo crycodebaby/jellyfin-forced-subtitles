@@ -43,6 +43,14 @@ Die Oberfläche unterstützt Tastaturfokus und eine kurze Überblendung bei Phas
 
 Für den isolierten MED-1.2c.2-Host kann `dispatch` zusätzlich `singleAttempt: true` erhalten. Damit führt das Studio höchstens einen fälligen Zustellversuch aus und gibt den Arbeitsplatz während der Wartezeit frei. Der Host plant anhand von `outbox.status(operation).due` die Fortsetzung. Für einen Rückwechsel bietet die Outbox `restores()` und `resumeRestore(id, base, job, signal, true)`. Eine reine Aktualitätsprobe mit `recheck` sendet ausschließlich eine Leseanfrage. Bei fehlender Verbindung bleibt der aktuelle Stand unbekannt. Die normale Oberfläche startet keinen Testhost.
 
+## Dialogprüfung bei neuen Importen
+
+Neue Studioaufträge verwenden `dialog-v1`. Das Studio zeigt zusätzliche Prüfhilfen für Verneinung und Kurzantworten, Anrede, Zahlen, Zeiteinheiten, Richtung und kopierte deutsche Teile eines Sprachwechsels. Das sind regelbasierte Hinweise zu französisch-deutschen Textpaaren. Auch ein positives Modellaudit kann solche Fehler enthalten. Eine sinngemäße Umformulierung kann korrekt sein, obwohl ein Signalwort fehlt. Die Hinweise verändern den Wortlaut nicht und entfernen keine Einblendung.
+
+Widersprechen sich die Sprache des Erkennungsfensters und die Zuordnung als Deutsch, ist Gegenhören erforderlich. Ein verschobener Beginn darf eine weitere Stimme weder überspringen noch genau auf deren Beginn fallen. Dann bleibt die ursprüngliche Sprechzeit zur Prüfung erhalten. Eine überlappende frühere Stimme wird als möglicher Konflikt angezeigt. Als reine Musik markierte Nachbarn belegen keine zweite Stimme.
+
+Der Analyseweg wird beim Erstimport gespeichert. Unmarkierte Altaufträge und der getrennte Pilot behalten den vorherigen Ablauf. Ein erneuter Import derselben Analyse öffnet den gespeicherten Stand. Beim ersten neuen Dialogauftrag legt SQLite eine Regel an, die den Abschluss dieser Analyse durch eine ältere, dafür ungeeignete Software verhindert. Nach einem solchen Fehlversuch mit dem aktuellen Studio erneut starten. Für den Rückfall im Host die aktuelle Version mit `openStudio(base, undefined, { draftVersion: 'baseline' })` für neue Importe verwenden. Für einen direkten Vergleich derselben Quelle eine getrennte Testdatenbank verwenden. Den alten Programmstand nicht an der neuen Datenbank betreiben.
+
 ## Technische Herkunft der Übersetzung
 
 Der Host verwendet `tools/studio-provenance.mjs` im selben Node-Prozess wie die Studio-API. Das Modul öffnet keine Verbindung. Der Host beobachtet den tatsächlichen lokalen Transport, weist Weiterleitungen und entfernte Modelle ab und prüft den Modellstand vor und nach dem Aufruf aus einer eigenen vertrauenswürdigen Quelle. Der Host muss Modell, Lauf, Quellhash und Tonindex vor der Erfassung festlegen. Ein publizierter Modellname oder ein später aus der Prüfliste erzeugter Datensatz genügt nicht.

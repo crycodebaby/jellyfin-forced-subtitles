@@ -6,6 +6,24 @@ Arbeite in PowerShell 7 auf Windows x64, im Stamm einer isolierten Projektkopie.
 
 ## Whisper Studio
 
+### Dialogprüfung ohne neue Inferenz
+
+Die beiden unabhängig verfassten Sätze mit jeweils 52 künstlichen Sprachpaaren sind durch Prüfsummen in den Referenzdateien fixiert. Der Erzeuger erhält nur Sprachcode und beide Texte. Die Vergleichsprüfung ergänzt für beide Varianten ein simuliertes positives Audit. Gezählt werden Warnungen bei problematischen und bei korrekten Paaren. Unsichere Beispiele bleiben eine eigene Gruppe. Der erste Satz wurde zur Weiterentwicklung herangezogen. Der zweite war bis zum ersten Vergleich zurückgehalten und ist jetzt ebenfalls bekannt. Für eine neue blinde Bewertung andere Beispiele verwenden.
+
+```powershell
+node --test tests/studio-dialog.test.mjs tests/studio-provenance.test.mjs
+node --test --test-concurrency=2 "--test-skip-pattern=^(real Vulkan audio|CLI round trip on synthetic silence|WPF and the real CLI reopen)" "tests/*.test.mjs"
+node tools/studio-dialog-report.mjs $versuchsordner $vorherGesicherterHash
+```
+
+Der letzte Befehl verwendet ausschließlich die gespeicherten JSON-Dateien des [synthetischen Versuchs](STUDIO-AUDIO.md). Der externe Hash bezieht sich auf `studio-comparison.json`. Die frühere Erzeugung muss sich zuerst exakt wiederholen lassen. Dann werden dieselben Workerzeilen und Aktivitätsdaten mit der Dialogprüfung verarbeitet und gegen dieselbe v3-Referenz ausgewertet. Code 2 bleibt ein negatives technisches Qualitätsurteil. Code 1 bedeutet einen Fehler der Reproduktion. Die Gesamtsuite oben schließt zusätzlich zum Vulkan-Test die beiden Tests mit realer YAMNet-Inferenz aus.
+
+`dialogInventory` zählt den Wechsel vom Worker zum Studio einmal je Zeilen-ID. Die Untergruppen für vorhandene deutsche Texte und für den französischen Erkennungshinweis sind Teilmengen. Der Modellstatus vor der Filterung lässt sich daraus nicht rekonstruieren. `withReason` zählt Zeilen mit Hinweisen. Die tatsächliche Zahl offener Entscheidungen hängt zusätzlich von der Redaktion ab.
+
+`listeningGaps` liefert dem lokalen Prüfer die Lücken zwischen allen ursprünglichen Workerzeilen einschließlich Randzeiten. Überlappungen zählen einmal. Die aktivitätsgestützten Teilintervalle bleiben von nicht gemessener Zeit getrennt. Musik und zurückgestellte Zeilen gelten als vorhandene Zeilen. Unter ihnen verborgene Sprache ist mit dieser Methode nicht erkennbar. `workerGapMs` misst den ursprünglichen Leerraum, `shiftedGapMs` den zusätzlichen Leerraum nach Zeitverschiebungen. Beide unterscheiden sich von `draftGapMs`, das ausschließlich notwendige Referenzzeit ohne direkte Einblendung zählt. Die Ausgabe des Berichts enthält nur Summen und Prüfsummen.
+
+### Weitere Studio-Tests
+
 ```powershell
 node --test "tests/studio-*.test.mjs"
 node --test tests/studio-provenance.test.mjs

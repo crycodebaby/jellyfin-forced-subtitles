@@ -184,7 +184,7 @@ const edit = (job, patch) => cmd(job,'edit',{rowId:1,start:0,end:1000,include:tr
 const approve = job => cmd(job,'approve',{confirmed:true});
 const current = async s => (await s.execute({action:'list'})).jobs[0];
 
-async function prepare(t,{row=yes, film={}}={}) {
+async function prepare(t,{row=yes, film={},draftVersion}={}) {
     const dir = mkdtempSync(join(realpathSync.native(tmpdir()),'studio-origin-'));
     const folder = join(dir,'batch'), path = join(dir,'sample.mp4'), base = join(dir,'studio');
     let s;
@@ -202,7 +202,7 @@ async function prepare(t,{row=yes, film={}}={}) {
     save('Pruefliste.tsv','synthetic');
     if (row.status === 'foreign') save('Entwurf.de.forced.srt','1\n00:00:00,000 --> 00:00:01,000\nJa');
     markComplete(folder,row.status==='foreign');
-    s = openStudio(base,observe);
+    s = openStudio(base,observe,{draftVersion});
     const run = async action => (await s.execute(action)).jobs[0];
     const add = () => run({action:'import',folder});
     const analyzed = await run(cmd(await add(),'analyze'));
@@ -405,4 +405,74 @@ test('worker recovery emits one invalid parent and two provable translation requ
             else process.env[k] = v;
         }
     }
+});
+
+test('unversioned jobs retain their decisions and receipt while new imports expose the same retry conflict',async t=>{
+    const row = {...german,autoLanguage:'fr',languageRetry:true};
+    const old = await prepare(t,{row,draftVersion:'baseline'});
+    assert.equal(old.job.total,0);
+    const oldBinding = await old.s.modelBinding(old.job);
+    const verified = await old.verify();
+    const receipt = old.s.modelReceipt(verified);
+    old.reopen(state=>{delete state.draftVersion;});
+    assert.deepEqual(await old.add(),verified);
+    assert.deepEqual(old.s.modelReceipt(verified),receipt);
+    const approved = await old.run(approve(verified));
+    const bound = old.s.binding(approved);
+    old.reopen();
+    assert.deepEqual(old.s.binding(await old.add()),bound);
+
+    const other = join(old.base,'separate-studio');
+    let fresh = openStudio(other,observe);
+    try {
+        const ready = (await fresh.execute({action:'import',folder:old.folder})).jobs[0];
+        assert.equal(ready.id,old.job.id);
+        fresh.close();
+        fresh = openStudio(other,observe,{draftVersion:'baseline'});
+        const held = (await fresh.execute(cmd(ready,'analyze'))).jobs[0];
+        assert.equal(held.phase,'review');
+        assert.equal(held.total,1);
+        assert.equal(held.rows[0].include,false);
+        assert.match(held.rows[0].reason,/Sprachhinweis/);
+        fresh.close();
+        fresh = openStudio(other,observe);
+        assert.deepEqual(await current(fresh),held);
+        await assert.rejects(fresh.execute(approve(held)));
+        const checked = (await fresh.execute(edit(held,{include:false,de:'',end:200}))).jobs[0];
+        await assert.rejects(fresh.execute(approve(checked)));
+        const binding = await fresh.modelBinding(checked);
+        assert.notEqual(binding.draftHash,oldBinding.draftHash);
+        const confirmed = await fresh.verifyModelRun(checked,proof(binding,[capture([row])]));
+        const final = (await fresh.execute(approve(confirmed))).jobs[0];
+        assert.equal(fresh.binding(final).decision,'not_required');
+        assert.notEqual(fresh.binding(final).evidence,bound.evidence);
+    } finally {fresh.close();}
+});
+
+test('an older client cannot complete a paused dialog analysis without applying the chosen version',async t=>{
+    const f = await prepare(t);
+    const other = join(f.base,'other');
+    let studio = openStudio(other,observe);
+    const old = new DatabaseSync(join(other,'studio.sqlite'));
+    try {
+        old.exec('PRAGMA trusted_schema=OFF');
+        const ready = (await studio.execute({action:'import',folder:f.folder})).jobs[0];
+        const from = phase => {
+            const state = JSON.parse(old.prepare('SELECT state FROM jobs').get().state);
+            state.version++;
+            state.phase = phase;
+            old.prepare('UPDATE jobs SET state=?,version=?,checksum=? WHERE id=?')
+                .run(json(state),state.version,digest(state),ready.id);
+        };
+        from('analyzing');
+        assert.throws(()=>from('checked'),/dialog analysis required/);
+        assert.throws(()=>from('review'),/dialog analysis required/);
+        const paused = await current(studio);
+        assert.equal(paused.phase,'paused');
+        studio.close();
+        studio = openStudio(other,observe,{draftVersion:'baseline'});
+        const result = (await studio.execute(cmd(paused,'analyze'))).jobs[0];
+        assert.equal(result.phase,'review');
+        assert.equal(JSON.parse(old.prepare('SELECT state FROM jobs').get().state).analyzedVersion,'dialog-v1');
+    } finally { old.close(); studio.close(); }
 });

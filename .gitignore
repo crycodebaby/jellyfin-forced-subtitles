@@ -35,6 +35,8 @@
 !/tests/studio-holdout.mjs
 !/tests/studio-levels.mjs
 !/tests/studio-transfer.mjs
+!/tests/studio-dialog-reference.mjs
+!/tests/studio-dialog-transfer.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

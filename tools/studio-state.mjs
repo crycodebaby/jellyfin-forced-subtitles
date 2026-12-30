@@ -8,6 +8,7 @@ import { editorialApproval } from '../subtitle-queue.mjs';
 import { check, digest, interval, validHash } from './scene-evidence.mjs';
 import { regular, snapshot, sourceHash, render, stageEdition } from './studio-source.mjs';
 import { studioDraft, displayLimit } from './studio-audio.mjs';
+import { dialogDraft, dialogVersion } from './studio-dialog.mjs';
 import { readActivity } from './studio-activity.mjs';
 import { checkModelReceipt, isModelVerifier, localMetadata, receiptScope, simulatedModel } from './studio-provenance.mjs';
 
@@ -96,7 +97,8 @@ function prepareRows(review, durationMs) {
 
 // One durable transaction per visible transition. A version is also the
 // fencing token for asynchronous work. No I/O while holding a write lock.
-export function openStudio(base, observe = readActivity) {
+export function openStudio(base, observe = readActivity, { draftVersion = dialogVersion } = {}) {
+    check(['baseline', dialogVersion].includes(draftVersion));
     if (!existsSync(base)) create(base);
     regular(base, true);
     const temporary = realpathSync.native(tmpdir()) + sep;
@@ -121,6 +123,17 @@ export function openStudio(base, observe = readActivity) {
         const bytes = JSON.stringify(current), sum = digest(current);
         db.exec('BEGIN IMMEDIATE');
         try {
+            // Older clients ignore draftVersion. Fence their final analysis
+            // write even if the client was already open when this job arrived.
+            if (job.version === 0 && current.draftVersion === dialogVersion) {
+                db.exec(`CREATE TRIGGER IF NOT EXISTS require_dialog_analysis_v1
+                    BEFORE UPDATE OF state ON jobs
+                    WHEN json_extract(OLD.state,'$.draftVersion') = 'dialog-v1'
+                    AND json_extract(OLD.state,'$.phase') = 'analyzing'
+                    AND json_extract(NEW.state,'$.phase') IN ('review','checked')
+                    AND json_extract(NEW.state,'$.analyzedVersion') IS NOT 'dialog-v1'
+                    BEGIN SELECT RAISE(ABORT,'dialog analysis required'); END;`);
+            }
             const result = job.version === 0 ?
                 db.prepare('INSERT INTO jobs VALUES(?,?,?,?)').run(job.id, 1, bytes, sum) :
                 db.prepare('UPDATE jobs SET version=?,state=?,checksum=? WHERE id=? AND version=?')
@@ -169,6 +182,7 @@ export function openStudio(base, observe = readActivity) {
         const simulated = !['ollama','llama.cpp'].includes(backend) || (!pilot && simulatedModel(model)) ||
             !localMetadata(first.film) || !localMetadata(first.rows);
         return commit({ id, folder, version:0, rows:[], asset, manifest:first.hash,
+            draftVersion:pilot ? 'baseline' : draftVersion,
             title:basename(first.source.path), simulated, durationMs:first.source.durationMs,
             stream:first.source.audioStreamIndex }, 'ready');
     }
@@ -194,11 +208,17 @@ export function openStudio(base, observe = readActivity) {
         try {
             const input = await current(job);
             const frames = await observe(input.source, () => checkpoint(job));
-            const draft = studioDraft(input.rows, frames, job.durationMs);
+            // An unversioned job predates the dialog checks. Do not silently
+            // change its algorithm on resume or after a source reimport.
+            const version = job.draftVersion ?? 'baseline';
+            check(['baseline',dialogVersion].includes(version));
+            const generate = version === dialogVersion ? dialogDraft : studioDraft;
+            const draft = generate(input.rows, frames, job.durationMs);
             const rows = prepareRows(draft.rows, job.durationMs);
             await current(job);
             return commit(job, rows.some(r => !r.reviewed) ? 'review' : 'checked',
-                { rows, activityHash:digest(frames), draftHash:digest(draft) });
+                { rows, activityHash:digest(frames), draftHash:digest(draft),
+                    ...(version === dialogVersion && {analyzedVersion:draft.version}) });
         } catch {
             const now = get(job.id);
             return now.version === job.version ? commit(job, 'failed') : now;
