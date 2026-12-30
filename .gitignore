@@ -6,6 +6,8 @@
 !/WORKFLOW.md
 !/LICENSE
 !/Whisper-Monitor.cmd
+!/Whisper-Studio.cmd
+!/Whisper-Studio.ps1
 !/whisper-monitor.ps1
 !/whisper-library.ps1
 !/run-whisper.ps1
@@ -29,6 +31,10 @@
 !/tools/scene-v3.mjs
 !/tools/scene-controls.mjs
 !/tools/media-handoff.mjs
+!/tools/studio-*.mjs
+!/tests/studio-holdout.mjs
+!/tests/studio-levels.mjs
+!/tests/studio-transfer.mjs
 !/tools/qa-challenge.mjs
 !/tests/
 !/tests/*.test.mjs

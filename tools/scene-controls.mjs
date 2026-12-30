@@ -31,7 +31,7 @@ function simulate() {
     };
 }
 
-function controls(dir, ffmpeg, generated) {
+function controls(dir, ffmpeg, generated, holdout) {
     const list = [];
     function add(ms, args, windows) {
         const path = join(dir, 'control-' + (list.length + 1) + '.wav');
@@ -55,13 +55,41 @@ function controls(dir, ffmpeg, generated) {
     add(40000, ['-i', list[4].path, '-i', voice, '-filter_complex',
         '[1:a]adelay=15000:all=1[voice];[0:a][voice]amix=inputs=2:duration=first:normalize=0'],
         [[0, 15, 'noise'], [15, 26, 'foreignOverNoise'], [26, 40, 'noise']]);
+    for (const { durationMs, seed, voiceAtMs, noiseAmplitude, voiceGain = 1, burstAtMs = null, burstGain, burstMs } of holdout) {
+        check([durationMs, seed].every(Number.isSafeInteger) && durationMs >= 1000 && durationMs <= 43000 &&
+            seed > 0 && noiseAmplitude >= 0 && noiseAmplitude <= 0.13);
+        const seconds = durationMs / 1000;
+        const args = ['-f', 'lavfi', '-i', 'anoisesrc=r=16000:c=pink:a=' + noiseAmplitude + ':d=' + seconds + ':s=' + seed];
+        const filters = [], mix = ['[0:a]'];
+        if (burstAtMs !== null) {
+            check([burstAtMs,burstMs].every(Number.isSafeInteger) && burstAtMs >= 0 && burstMs > 0 &&
+                burstAtMs + burstMs <= durationMs && burstGain > 0 && burstGain < 1);
+            args.push('-f', 'lavfi', '-i', 'anoisesrc=r=16000:c=pink:a=' + burstGain + ':d=' + burstMs / 1000 + ':s=' + (seed+1));
+            filters.push('[1:a]adelay=' + burstAtMs + ':all=1[burst]');
+            mix.push('[burst]');
+        }
+        let windows = [[0, seconds, noiseAmplitude ? 'noise' : 'silence']];
+        if (voiceAtMs !== null) {
+            check(Number.isSafeInteger(voiceAtMs) && voiceAtMs >= 0 && voiceAtMs + 11000 <= durationMs);
+            const at = voiceAtMs / 1000;
+            check(voiceGain > 0 && voiceGain <= 1);
+            args.push('-i', voice);
+            filters.push('[' + mix.length + ':a]' + (voiceGain === 1 ? '' : 'volume=' + voiceGain + ',') +
+                'adelay=' + voiceAtMs + ':all=1[voice]');
+            mix.push('[voice]');
+            windows = [[0, at, 'noise'], [at, at + 11, 'foreignOverNoise'], [at + 11, seconds, 'noise']].filter(w => w[0] < w[1]);
+        }
+        if (filters.length) args.push('-filter_complex', filters.join(';') + ';' + mix.join('') +
+            'amix=inputs=' + mix.length + ':duration=first:normalize=0');
+        add(durationMs, args, windows);
+    }
     return list;
 }
 
-export async function withControls(dir, ffmpeg, evaluate) {
+export async function withControls(dir, ffmpeg, evaluate, holdout = []) {
     const generated = [];
     try {
-        return await evaluate(controls(dir, ffmpeg, generated));
+        return await evaluate(controls(dir, ffmpeg, generated, holdout));
     } finally {
         for (const path of generated) {
             if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) unlinkSync(inside(dir, path));
@@ -176,7 +204,8 @@ async function observeActivity(cases, scenes, ffmpeg) {
 }
 
 async function main() {
-    check(process.platform === 'win32' && process.argv.length === 3 && process.argv[2] === '--vulkan-simulated');
+    const studio = process.argv[2] === '--studio-vulkan-simulated';
+    check(process.platform === 'win32' && process.argv.length === 3 && (studio || process.argv[2] === '--vulkan-simulated'));
     check(!/^e:/i.test(root) && realpathSync.native(root) === root);
     const ffmpeg = join(process.env.JFS_FFMPEG_DIR, 'ffmpeg.exe');
     const config = {
@@ -185,7 +214,25 @@ async function main() {
         weights: hashFile(join(root, 'models/ggml-large-v3-turbo-q5_0.bin')), music: hashFile(join(root, 'tools/music/yamnet.onnx')),
         sample: hashFile(join(root, 'samples/jfk.wav')), batch: 16, simulation: sha256(simulate.toString()),
     };
-    check(config.worker === '5ddef1708b455eda2c4bbbe5810eb542442edc18b7349b2ecc0054510ce64186' &&
+    // Keep the historical check intact. Only the separate Studio trial uses
+    // fb25a1d, with the two MED exports and otherwise byte-identical worker.
+    const historical = '5ddef1708b455eda2c4bbbe5810eb542442edc18b7349b2ecc0054510ce64186';
+    let holdout = [];
+    if (studio) {
+        check(config.worker === '7b9febfd9b26753d5b58089afa50f511e81c43f7a519191ebce461bed11dce79' &&
+            sha256(readFileSync(join(root, 'subtitle-queue.mjs'), 'utf8')
+                .replace('export { editorialApproval, assertSource };\n\n', '')) === historical);
+        config.holdout = hashFile(join(root, 'tests/studio-holdout.mjs'));
+        check(config.holdout === '20058bf1355edd02863b5c77eb3bff4c57d5e37f0bb58e918d2e7ef93b59a9e2');
+        ({ holdout } = await import('../tests/studio-holdout.mjs'));
+        config.levels = hashFile(join(root, 'tests/studio-levels.mjs'));
+        check(config.levels === 'e64408cc2c18d9b79e552e8a70b476d5e0b27f36c02ef610a82b2dddd60c1dbd');
+        config.transfer = hashFile(join(root, 'tests/studio-transfer.mjs'));
+        check(config.transfer === 'cfacaa524630e67c3caea70674f880b9f8a5d3c95c0342e52a704d8d7e5a6bde');
+        holdout = [...holdout, ...(await import('../tests/studio-levels.mjs')).levels,
+            ...(await import('../tests/studio-transfer.mjs')).transfer];
+    } else check(config.worker === historical);
+    check(
         config.cli === '59824f37b87224ddf1075a1a54664614881c6d4c5e58762fb264f3be5d46d266' &&
         config.weights === '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2' &&
         config.music === '1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19' &&
@@ -201,7 +248,7 @@ async function main() {
     process.env.JFS_BATCH_SIZE = String(config.batch);
     delete process.env.JFS_LLAMA_PORT;
     delete process.env.JFS_AUTO_PARENT_PID;
-    await withControls(dir, ffmpeg, cases => collect(dir, base, config, cases, ffmpeg));
+    await withControls(dir, ffmpeg, cases => collect(dir, base, config, cases, ffmpeg), holdout);
 }
 
 async function collect(dir, base, config, cases, ffmpeg) {
@@ -251,7 +298,11 @@ async function collect(dir, base, config, cases, ffmpeg) {
     save(join(dir, 'report.json'), result);
     print('SHA-256', pins);
     print('v3', result.totals);
-    process.exitCode = result.exitCode;
+    if (config.holdout) {
+        const { compareStudio } = await import('./studio-comparison.mjs');
+        const after = await compareStudio(dir, cases, data, result, pins);
+        process.exitCode = after.exitCode;
+    } else process.exitCode = result.exitCode;
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
